@@ -9,6 +9,15 @@ This file is the only assistant-facing notes file in the repository. Do not add
 a tool-specific notes file or directory beside it; every assistant reads
 `AGENTS.md`.
 
+## Commits
+
+Commit each change on `main` once it builds and its tests pass, and push it.
+One commit is one logical change: a feature, a fix, a refactor, a docs update,
+a dependency bump. Work that spans several of these is several commits, staged
+by path and made as each part is done, not at the end of a session. Do not leave
+tested work uncommitted or unpushed between sessions, and never make empty or
+filler commits. Work that does not build or pass its tests stays uncommitted.
+
 ## Building
 
 Use the Nix flake for all builds and checks. Do not assume `cargo` is on the
