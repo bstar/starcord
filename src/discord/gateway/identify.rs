@@ -104,6 +104,16 @@ impl IdentifyPresence {
     }
 }
 
+/// Op 3: the same four fields IDENTIFY carries, sent on a live socket when
+/// somebody changes what they are showing as. Still no activities.
+pub fn presence_update(status: PresenceStatus) -> Option<String> {
+    serde_json::to_string(&Outgoing::new(
+        crate::discord::gateway::OpCode::PresenceUpdate,
+        IdentifyPresence::new(status),
+    ))
+    .ok()
+}
+
 /// `client_state`, which tells the gateway what this client already knows.
 ///
 /// Empty on a fresh IDENTIFY: nothing is cached across connections, so asking
@@ -586,6 +596,25 @@ mod tests {
         let later =
             serde_json::to_value(Outgoing::new(OpCode::Heartbeat, Heartbeat(Some(7)))).unwrap();
         assert_eq!(later, serde_json::json!({"op": 1, "d": 7}));
+    }
+
+    /// A status change is op 3 with the status and nothing about what
+    /// anybody is doing.
+    #[test]
+    fn a_status_change_is_op_3_with_no_activities() {
+        for (status, word) in [
+            (PresenceStatus::Online, "online"),
+            (PresenceStatus::Idle, "idle"),
+            (PresenceStatus::Dnd, "dnd"),
+            (PresenceStatus::Invisible, "invisible"),
+        ] {
+            let text = presence_update(status).unwrap();
+            let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(value["op"], 3);
+            assert_eq!(value["d"]["status"], word);
+            assert_eq!(value["d"]["activities"], serde_json::json!([]));
+            assert_eq!(value["d"]["afk"], false);
+        }
     }
 
     #[test]

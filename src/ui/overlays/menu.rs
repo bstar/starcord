@@ -20,6 +20,7 @@ use starcore::ratatui::buffer::Buffer;
 use starcore::ratatui::layout::Rect;
 use starcore::ratatui::widgets::Widget;
 
+use crate::discord::model::PresenceStatus;
 use crate::discord::snowflake::MessageId;
 use crate::ui::theme::Theme;
 
@@ -36,6 +37,9 @@ pub enum Choice {
     Yank,
     Open,
     CopyLink,
+    /// Not about a message: what this account shows as. The same list
+    /// because it is the same thing, a handful of rows and one of them chosen.
+    Status(PresenceStatus),
 }
 
 impl Choice {
@@ -51,6 +55,10 @@ impl Choice {
             Choice::Yank => "copy the text  y",
             Choice::Open => "open elsewhere  o",
             Choice::CopyLink => "copy a link  ctrl+y",
+            Choice::Status(PresenceStatus::Online) => "online",
+            Choice::Status(PresenceStatus::Idle) => "idle",
+            Choice::Status(PresenceStatus::Dnd) => "do not disturb",
+            Choice::Status(_) => "invisible",
         }
     }
 }
@@ -62,6 +70,8 @@ pub struct Menu {
     pub cursor: usize,
     pub scroll: usize,
     choices: Vec<Choice>,
+    heading: &'static str,
+    title: &'static str,
 }
 
 impl Menu {
@@ -87,6 +97,29 @@ impl Menu {
             cursor: 0,
             scroll: 0,
             choices,
+            heading: "message",
+            title: "what can be done",
+        }
+    }
+
+    /// What this account shows as, with the cursor on what it shows as now.
+    ///
+    /// A list to choose from rather than a key that steps round, because
+    /// every step would be told to Discord and three of them would be wrong.
+    pub fn status(current: PresenceStatus) -> Self {
+        let all = [
+            PresenceStatus::Online,
+            PresenceStatus::Idle,
+            PresenceStatus::Dnd,
+            PresenceStatus::Invisible,
+        ];
+        Self {
+            message: MessageId(0),
+            cursor: all.iter().position(|s| *s == current).unwrap_or(0),
+            scroll: 0,
+            choices: all.into_iter().map(Choice::Status).collect(),
+            heading: "status",
+            title: "show as",
         }
     }
 
@@ -150,8 +183,8 @@ impl Menu {
             .collect();
         SettingsView {
             theme,
-            heading: "message",
-            title: "what can be done",
+            heading: self.heading,
+            title: self.title,
             rows: &rows,
             cursor: self.cursor,
             scroll: self.scroll,
@@ -205,6 +238,23 @@ mod tests {
         let pinned = Menu::for_message(MessageId(1), false, true);
         assert!(pinned.choices().contains(&Choice::Unpin));
         assert!(!pinned.choices().contains(&Choice::Pin));
+    }
+
+    /// The status list opens on what is showing now, and return chooses.
+    #[test]
+    fn the_status_list_opens_on_what_is_showing() {
+        let mut m = Menu::status(PresenceStatus::Dnd);
+        assert_eq!(m.selected(), Choice::Status(PresenceStatus::Dnd));
+        assert_eq!(m.choices().len(), 4);
+        m.handle(key(KeyCode::Down));
+        assert_eq!(
+            m.handle(key(KeyCode::Enter)),
+            Action::Chose(Choice::Status(PresenceStatus::Invisible))
+        );
+        // Offline is not something to choose: it is what invisible looks like.
+        assert!(!m
+            .choices()
+            .contains(&Choice::Status(PresenceStatus::Offline)));
     }
 
     #[test]

@@ -34,6 +34,17 @@ impl PresenceStatus {
         }
     }
 
+    /// What a person calls it.
+    pub const fn label(self) -> &'static str {
+        match self {
+            PresenceStatus::Online => "online",
+            PresenceStatus::Idle => "idle",
+            PresenceStatus::Dnd => "do not disturb",
+            PresenceStatus::Offline => "offline",
+            PresenceStatus::Invisible => "invisible",
+        }
+    }
+
     pub fn from_str_lossy(s: &str) -> Self {
         match s {
             "online" => PresenceStatus::Online,

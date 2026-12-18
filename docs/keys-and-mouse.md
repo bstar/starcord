@@ -148,6 +148,7 @@ _everywhere_
 |---|---|
 | `? / F1`       | this list |
 | `ctrl+r`       | reconnect now |
+| `alt+p`        | your status |
 | `ctrl+l`       | redraw the screen |
 | `q / ctrl+c`   | quit |
 

@@ -76,6 +76,9 @@ pub struct State {
     dm_order: Vec<ChannelId>,
 
     presences: HashMap<UserId, PresenceStatus>,
+    /// What this account last said it was. `None` until somebody chooses,
+    /// which reads as online: that is what IDENTIFY announced.
+    own_status: Option<PresenceStatus>,
     relationships: HashMap<UserId, RelationshipKind>,
     read_states: HashMap<ChannelId, ReadState>,
     /// Keyed by guild, with `None` for the entry that covers every DM.
@@ -130,6 +133,29 @@ impl State {
 
     pub fn presence(&self, id: UserId) -> PresenceStatus {
         self.presences.get(&id).copied().unwrap_or_default()
+    }
+
+    /// What this account is showing as, as far as this client has said.
+    pub fn own_status(&self) -> PresenceStatus {
+        self.own_status.unwrap_or(PresenceStatus::Online)
+    }
+
+    /// Record what this account chose to show as.
+    ///
+    /// Its own row in a member list follows at once rather than waiting for
+    /// Discord to say so, because Discord does not: a client is not sent its
+    /// own presence back. Invisible is offline to everybody, this row
+    /// included, which is what the official client draws.
+    pub(crate) fn set_own_status(&mut self, status: PresenceStatus) {
+        self.own_status = Some(status);
+        if let Some(me) = &self.me {
+            let shown = match status {
+                PresenceStatus::Invisible => PresenceStatus::Offline,
+                other => other,
+            };
+            self.presences.insert(me.id, shown);
+        }
+        self.touch();
     }
 
     pub fn relationship(&self, id: UserId) -> RelationshipKind {

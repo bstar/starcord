@@ -1002,6 +1002,16 @@ fn answer(
                 sink.send(Event::Messages(channel, MessagesChange::Removed(message)));
             }
         }
+        Command::SetStatus(status) => {
+            let me = {
+                let mut guard = state.write().unwrap_or_else(|e| e.into_inner());
+                guard.set_own_status(status);
+                guard.me().map(|u| u.id)
+            };
+            if let Some(me) = me {
+                sink.send(Event::Presence(me));
+            }
+        }
         // What the store holds, which is all a replay knows of a channel.
         Command::LoadPins { id, channel } => {
             let mut pinned: Vec<Arc<Message>> = {

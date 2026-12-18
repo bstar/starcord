@@ -11,6 +11,11 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Your status.** `alt+p` lists online, idle, do not disturb and invisible,
+  with the cursor on the one showing now, and choosing one tells Discord
+  once. It lasts as long as the program does: the next start is online
+  again, since what the official client remembers is kept in account
+  settings this client does not write.
 - **Forwarded messages and stickers are drawn.** A forward was a name and a
   time over nothing, because what it carries is not in `content`; it is now
   a line saying `forwarded` over what was said, barred like a quote, with its

@@ -53,8 +53,11 @@ would have pressed a key for it.
   `User-Agent` and the remote-auth socket's headers, so they cannot drift apart
   and describe two different browsers. The build number is looked up from
   Discord's own assets and cached for a day.
-- **Presence is `online` with no activity.** No Rich Presence, ever. That is
-  STAR/AMP's job, over a local desktop socket, with no token involved.
+- **Presence is `online` with no activity**, or whichever of idle, do not
+  disturb and invisible was chosen from `alt+p` -- one update for one choice,
+  and never on a timer: this client does not go idle by itself. No Rich
+  Presence, ever: that is STAR/AMP's job, over a local desktop socket, with
+  no token involved.
 - **A pin is one message, asked about first.** `p` pins or unpins the message
   under the cursor after a yes, because a pin is announced to the whole
   channel. There is no way to pin or unpin more than one at a time, and the

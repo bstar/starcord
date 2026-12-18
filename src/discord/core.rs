@@ -392,11 +392,35 @@ impl Core {
                 self.bridge.set_status(Connection::Offline);
             }
             Command::SetStatus(status) => {
+                // Choosing what is already showing asks Discord nothing.
+                let showing = self.presence == status;
                 self.presence = status;
-                // Applied at the next IDENTIFY. Changing it on a live
-                // connection is op 3, which arrives with the UI that can ask
-                // for it.
-                tracing::debug!("presence will be {} on the next connect", status.as_str());
+                {
+                    let mut state = self.bridge.state.write().unwrap_or_else(|e| e.into_inner());
+                    state.set_own_status(status);
+                }
+                if let Some(me) = self.bridge.state.read().ok().and_then(|s| s.me()) {
+                    self.bridge.events.send(Event::Presence(me.id));
+                }
+                if !showing {
+                    // On a live socket it is op 3, now. With none it is what
+                    // the next IDENTIFY announces, and the note says which.
+                    let sent = match (
+                        self.control.load_full(),
+                        gateway::identify::presence_update(status),
+                    ) {
+                        (Some(control), Some(payload)) => {
+                            control.try_send(Control::Send(payload)).is_ok()
+                        }
+                        _ => false,
+                    };
+                    let label = status.label();
+                    self.bridge.events.send(Event::Note(Note::info(if sent {
+                        format!("showing as {label}")
+                    } else {
+                        format!("showing as {label} once connected")
+                    })));
+                }
             }
             Command::Shutdown => {}
 

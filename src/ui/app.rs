@@ -1810,6 +1810,10 @@ impl App {
 
             Action::TogglePin => self.toggle_pin(),
             Action::Pins => self.open_pins(),
+            Action::Status => {
+                let current = self.core.state().own_status();
+                self.over.open_menu(Menu::status(current));
+            }
         }
     }
 
@@ -1990,9 +1994,14 @@ impl App {
                 self.pending_jump = Some((channel, message));
                 self.core.send(Command::JumpTo { channel, message });
             }
+            overlays::Key::Menu(Choice::Status(status), _) => {
+                self.core.send(Command::SetStatus(status));
+            }
             overlays::Key::Menu(choice, message) => {
                 self.chat.select(message);
                 match choice {
+                    // Taken by the arm above.
+                    Choice::Status(_) => {}
                     Choice::Reply => self.handle(Action::Reply),
                     Choice::ReplyNoPing => self.handle(Action::ReplyNoPing),
                     Choice::React => self.handle(Action::React),

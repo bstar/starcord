@@ -102,6 +102,7 @@ pub enum Action {
     RevealSpoiler,
     TogglePin,
     Pins,
+    Status,
     LoadOlder,
     ToBottom,
     CopyMessageLink,
@@ -642,6 +643,12 @@ pub const BINDINGS: &[Binding] = &[
         action: Action::Reconnect,
         keys: "ctrl+r",
         label: "reconnect now",
+        group: "application",
+    },
+    Binding {
+        action: Action::Status,
+        keys: "alt+p",
+        label: "your status",
         group: "application",
     },
     Binding {

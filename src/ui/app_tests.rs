@@ -843,3 +843,40 @@ fn a_pin_is_asked_about_sent_once_and_then_listed() {
     let asked = frame(&mut a, 120, 40);
     assert!(asked.contains("unpin this message"), "{asked}");
 }
+
+/// `alt+p` lists the four things this account can show as, on the one it
+/// shows as now, and choosing one is one command and no more.
+#[test]
+fn a_status_is_chosen_from_a_list_and_sent_once() {
+    use crate::discord::model::PresenceStatus;
+    use starcore::crossterm::event::{KeyCode, KeyModifiers};
+
+    let (mut a, mut idle) = loaded();
+    idle.sent();
+    a.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
+    assert!(a.over.open(), "alt+p opened nothing");
+    let drawn = frame(&mut a, 120, 40);
+    assert!(drawn.contains("do not disturb"), "{drawn}");
+    assert!(
+        !idle
+            .sent()
+            .iter()
+            .any(|c| matches!(c, Command::SetStatus(_))),
+        "moving through the list told Discord something"
+    );
+
+    // Online is where it opens; two down is do not disturb.
+    a.key(KeyEvent::from(KeyCode::Down));
+    a.key(KeyEvent::from(KeyCode::Down));
+    a.key(KeyEvent::from(KeyCode::Enter));
+    let sent: Vec<_> = idle
+        .sent()
+        .into_iter()
+        .filter(|c| matches!(c, Command::SetStatus(_)))
+        .collect();
+    assert!(
+        matches!(sent.as_slice(), [Command::SetStatus(PresenceStatus::Dnd)]),
+        "{sent:?}"
+    );
+    assert!(!a.over.open());
+}

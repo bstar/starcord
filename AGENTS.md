@@ -140,8 +140,12 @@ can express rather than by intention:
 - One `ClientProps` instance produces the IDENTIFY properties, the
   `X-Super-Properties` header, the `User-Agent` and the remote-auth socket's
   headers, so they cannot drift apart and describe two different clients.
-- IDENTIFY presence is `online` with no activities. No Rich Presence — that is
-  STAR/AMP's job, over the local desktop IPC socket, with no token involved.
+- IDENTIFY presence is `online` with no activities, until somebody chooses
+  otherwise from `alt+p`: then it is what they chose, as one op 3 on the live
+  socket and on every IDENTIFY after it for as long as the program runs. The
+  choice is a list and not a key that steps, so one choice is one payload. No
+  Rich Presence — that is STAR/AMP's job, over the local desktop IPC socket,
+  with no token involved.
 - Typing is sent at most every nine seconds per channel, acks are coalesced to
   the highest id per channel per second and never sent for a channel the user
   is not looking at, member ranges are requested only for the open guild, and
