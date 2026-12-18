@@ -11,6 +11,14 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Pins.** `P`, or `pins` in the conversation's header, lists what is pinned
+  in the open channel -- who, when and the first line -- and `enter` goes to
+  one, the way a search result is gone to. `p` on a message pins it, or takes
+  its pin away, after asking: a pin is announced to everybody in the channel,
+  and nothing changes on screen until Discord has agreed. A pinned message
+  says so beside its time, and the message menu offers whichever of the two
+  would change something. Where this account may not pin, the status line
+  says that rather than pretending.
 - **A click on a picture opens it where there is a screen** (`[media]
   click`). The desktop's opener runs on the machine STAR/CORD is running on,
   so over ssh a click handed a photograph to a machine with no display and
