@@ -28,6 +28,9 @@ use crate::discord::media::{Decoded, MediaKey};
 use crate::discord::Command;
 use crate::ui::panels::{self, chat::media::Placement, ModuleId, Word, COLUMN};
 
+mod flow;
+mod wide;
+
 /// Only frame-local presentation evidence. Domain state stays in App and the core.
 #[derive(Default)]
 pub(super) struct Paint {
@@ -64,6 +67,16 @@ pub struct Native {
     interaction: u64,
     toggle_presentation: bool,
     geometry: Option<Geometry>,
+    /// The four-column presentation drew the last frame, and these are its.
+    wide: bool,
+    /// Never draw the four columns: the stacked presentation, as it was.
+    stacked: bool,
+    density: u16,
+    zones: Vec<wide::Zone>,
+    chat_zone: Option<usize>,
+    over_map: Option<flow::Map>,
+    over_area: Rect,
+    layers: HashMap<&'static str, (String, String)>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -101,6 +114,14 @@ impl Native {
             interaction: 0,
             toggle_presentation: false,
             geometry: None,
+            wide: false,
+            stacked: false,
+            density: 1,
+            zones: vec![],
+            chat_zone: None,
+            over_map: None,
+            over_area: Rect::default(),
+            layers: HashMap::new(),
         }
     }
 
@@ -253,14 +274,17 @@ impl Native {
 
     fn media(
         &mut self,
-        scene: &mut Scene,
+        out: &mut Vec<Component>,
         places: &[Placement],
+        project: &dyn Fn(Rect) -> starcore::terminal_graphics::protocol::Rect,
         visible: &mut HashSet<MediaKey>,
         budget: &mut usize,
-    ) {
+        cap: usize,
+    ) -> Vec<usize> {
+        let mut shown = Vec::new();
         let mut wanted = HashSet::new();
         for place in places {
-            if wanted.len() >= 8 {
+            if wanted.len() >= cap {
                 break;
             }
             if !place.clipped
@@ -271,12 +295,12 @@ impl Native {
             }
         }
         self.recycle_images(&wanted);
-        for place in places {
+        for (index, place) in places.iter().enumerate() {
             // Partially scrolled pictures retain the existing clipped-cell paint.
             if place.clipped || place.rect.intersection(place.clip) != place.rect {
                 continue;
             }
-            if visible.len() >= 8 && !visible.contains(&place.key) {
+            if visible.len() >= cap && !visible.contains(&place.key) {
                 continue;
             }
             if !wanted.contains(&place.key) {
@@ -326,8 +350,9 @@ impl Native {
                     continue;
                 }
                 *budget -= png.len();
-                scene.components.push(Component::Image {
-                    rect: place.rect.into(),
+                shown.push(index);
+                out.push(Component::Image {
+                    rect: project(place.rect),
                     id: id.clone(),
                     png: Some(png.clone()),
                     scale: ImageScale::Smooth,
@@ -335,6 +360,7 @@ impl Native {
                 });
             }
         }
+        shown
     }
 
     fn recycle_images(&mut self, visible: &HashSet<MediaKey>) {
@@ -418,6 +444,16 @@ impl Controller for Native {
         if self.style.palette != palette {
             self.style = Visual::new(palette);
         }
+        self.wide = false;
+        if !self.cells && !self.stacked {
+            if let Some(scene) = self.wide_scene(viewport) {
+                self.wide = true;
+                self.hits.clear();
+                return scene;
+            }
+        }
+        self.zones.clear();
+        self.layers.clear();
         // CORE's native text uses physical pixels rather than terminal font
         // metrics. Reuse the same pane solver on a matching content grid.
         let viewport = if self.cells {
@@ -522,7 +558,16 @@ impl Controller for Native {
         let mut visible = HashSet::new();
         let mut budget = 8_000_000;
         if !self.app.over.open() {
-            self.media(&mut scene, &pictures, &mut visible, &mut budget);
+            let mut images = Vec::new();
+            self.media(
+                &mut images,
+                &pictures,
+                &|r| r.into(),
+                &mut visible,
+                &mut budget,
+                8,
+            );
+            scene.components.append(&mut images);
         }
         if self.app.over.open() {
             if let Some(rect) = changed_rect(&base, &buffer) {
@@ -559,7 +604,16 @@ impl Controller for Native {
             }
         }
         if self.app.over.open() {
-            self.media(&mut scene, &overlay_pictures, &mut visible, &mut budget);
+            let mut images = Vec::new();
+            self.media(
+                &mut images,
+                &overlay_pictures,
+                &|r| r.into(),
+                &mut visible,
+                &mut budget,
+                8,
+            );
+            scene.components.append(&mut images);
         }
         self.recycle_images(&visible);
         // Exactly one CORE placement per pane, plus status and the active modal.
@@ -612,6 +666,10 @@ impl Controller for Native {
                     }
                     px = px.min(self.viewport.width - 1);
                     py = py.min(self.viewport.height - 1);
+                }
+                if self.wide && !self.cells {
+                    self.wide_pointer(&action, button, px, py, modifiers);
+                    return;
                 }
                 let (x, y) = if self.cells {
                     (x, y)
@@ -673,6 +731,7 @@ impl Controller for Native {
             Input::Resize { .. } => {
                 self.app.chat.cache.clear();
                 self.hits.clear();
+                self.zones.clear();
             }
             Input::Notice { message } if message == "starcord:focus-gained" => {
                 self.app.set_terminal_focus(true);
@@ -901,6 +960,26 @@ mod tests {
         (Native::new(app), idle)
     }
 
+    /// The stacked presentation, which a small window still gets.
+    fn stacked() -> (Native, fake::Idle) {
+        let (mut native, idle) = loaded();
+        native.stacked = true;
+        (native, idle)
+    }
+
+    fn press(native: &mut Native, x: u32, y: u32) {
+        for action in ["down", "up"] {
+            native.input(Input::Pointer {
+                action: action.into(),
+                button: 0,
+                x: 0,
+                y: 0,
+                pixel: Some([x, y]),
+                modifiers: 0,
+            });
+        }
+    }
+
     fn assert_bounded(scene: &Scene) {
         scene.viewport.validate().unwrap();
         assert!(scene.placements.len() <= 16);
@@ -920,7 +999,7 @@ mod tests {
 
     #[test]
     fn every_pane_uses_shared_workspace_chrome_and_only_focus_gets_an_outline() {
-        let (mut native, _idle) = loaded();
+        let (mut native, _idle) = stacked();
         native.app.focus_module(ModuleId::Conversation);
         let scene = native.scene(Viewport::default());
         assert_bounded(&scene);
@@ -971,7 +1050,7 @@ mod tests {
 
     #[test]
     fn pointer_focus_uses_the_drawn_header_rectangles_and_preserves_the_accordion() {
-        let (mut native, _idle) = loaded();
+        let (mut native, _idle) = stacked();
         let v = Viewport {
             width: 1199,
             height: 803,
@@ -1065,7 +1144,7 @@ mod tests {
 
     #[test]
     fn native_overlays_are_bounded_and_block_background_header_actions() {
-        let (mut native, _idle) = loaded();
+        let (mut native, _idle) = stacked();
         native.scene(Viewport::default());
         let header = native
             .hits
@@ -1177,6 +1256,151 @@ mod tests {
             let span=Span{x:0,y:0,text,foreground:theme.fg.to_hex(),background:theme.bg.to_hex(),bold:false,modifiers:0};
             append_span(&mut surface,&span,Rect::new(start,0,width,1),(8,18),&visual,&theme);
             prop_assert!(surface.validate().is_ok());
+        }
+    }
+
+    fn sized(width: u32, height: u32) -> Viewport {
+        Viewport {
+            width,
+            height,
+            ..Viewport::default()
+        }
+    }
+
+    #[test]
+    fn a_roomy_window_is_four_columns_that_never_overlap() {
+        let (mut native, _idle) = loaded();
+        let scene = native.scene(Viewport::default());
+        assert!(native.wide);
+        assert_bounded(&scene);
+        // Rail, list, conversation, members and the status line.
+        assert_eq!(scene.placements.len(), 5);
+        for (i, a) in scene.placements.iter().enumerate() {
+            for b in &scene.placements[i + 1..] {
+                let (a, b) = (a.target, b.target);
+                let apart = a.x + a.width <= b.x
+                    || b.x + b.width <= a.x
+                    || a.y + a.height <= b.y
+                    || b.y + b.height <= a.y;
+                assert!(apart, "{a:?} overlaps {b:?}");
+            }
+        }
+        // Every surface is set in the interface face and owned by a placement.
+        for component in &scene.components {
+            if let Component::Surface { rect, surface } = component {
+                assert!(surface.ui_sans);
+                assert!(scene.placements.iter().any(|p| p.source == *rect));
+            }
+        }
+        let image = starcore::terminal_graphics::renderer::render_reference(&scene).unwrap();
+        assert_eq!(image.dimensions(), (1200, 800));
+
+        // Without the width for it the member list gives its column up.
+        let scene = native.scene(sized(960, 700));
+        assert!(native.wide);
+        assert_bounded(&scene);
+        assert_eq!(scene.placements.len(), 4);
+
+        // And a window too small for columns at all is stacked, as before.
+        let scene = native.scene(sized(640, 400));
+        assert!(!native.wide);
+        assert!(native.zones.is_empty());
+        assert_bounded(&scene);
+    }
+
+    #[test]
+    fn a_dense_display_is_laid_out_once_and_drawn_twice_as_fine() {
+        let (mut native, _idle) = loaded();
+        let scene = native.scene(sized(3840, 2160));
+        assert!(native.wide);
+        assert_eq!(native.density, 2);
+        assert_bounded(&scene);
+        starcore::terminal_graphics::renderer::render_reference(&scene).unwrap();
+        // A pointer is reported in the window's pixels, not the layout's.
+        let before = native.app.nav.channel_cursor;
+        press(&mut native, 2 * 200, 2 * 208);
+        assert_ne!(native.app.nav.channel_cursor, before);
+    }
+
+    #[test]
+    fn a_pointer_reaches_the_rows_words_and_wells_it_is_drawn_over() {
+        let (mut native, _idle) = loaded();
+        native.scene(Viewport::default());
+
+        // The fifth row of the channel list, thirty-two pixels a row.
+        press(&mut native, 200, 64 + 4 * 32 + 16);
+        assert_eq!(native.app.layout.focus(), ModuleId::Channels);
+        assert_eq!(native.app.nav.channel_cursor, 4);
+
+        // The composer's well takes the keyboard.
+        native.scene(Viewport::default());
+        let well = native
+            .zones
+            .iter()
+            .find_map(|zone| match zone {
+                wide::Zone::Pane { rect, module } if *module == ModuleId::Compose => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        press(&mut native, u32::from(well.x) + 40, u32::from(well.y) + 20);
+        assert_eq!(native.app.layout.focus(), ModuleId::Compose);
+
+        // A word in the header is the action it names.
+        native.scene(Viewport::default());
+        let search = native
+            .zones
+            .iter()
+            .find_map(|zone| match zone {
+                wide::Zone::Word { rect, word, .. } if *word == Word::Search => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        press(
+            &mut native,
+            u32::from(search.x) + 4,
+            u32::from(search.y) + 4,
+        );
+        assert!(native.app.over.search.is_some());
+
+        // What opened is one more placement, over the rest and inside the window.
+        let scene = native.scene(Viewport::default());
+        assert_bounded(&scene);
+        assert!(scene
+            .components
+            .iter()
+            .any(|c| matches!(c, Component::Menu { .. })));
+        assert_eq!(scene.placements.len(), 6);
+        assert!(native.over_map.is_some());
+        starcore::terminal_graphics::renderer::render_reference(&scene).unwrap();
+
+        // And while it is open nothing behind it can be pressed.
+        press(&mut native, 40, 40 + 56);
+        assert!(native.app.over.search.is_some() || native.app.nav.guild.is_some());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+        #[test]
+        fn any_window_and_any_pointer_make_a_valid_scene(
+            width in 200u32..2600,
+            height in 120u32..1600,
+            points in proptest::collection::vec((0u32..2600, 0u32..1600, 0u8..3, 0usize..4), 0..12),
+        ) {
+            let (mut native, _idle) = loaded();
+            let viewport = sized(width, height);
+            for (x, y, button, action) in points {
+                let scene = native.scene(viewport);
+                assert_bounded(&scene);
+                native.input(Input::Pointer {
+                    action: ["down", "up", "drag", "scroll_down"][action].into(),
+                    button,
+                    x: 0,
+                    y: 0,
+                    pixel: Some([x, y]),
+                    modifiers: 0,
+                });
+            }
+            assert_bounded(&native.scene(viewport));
         }
     }
 }

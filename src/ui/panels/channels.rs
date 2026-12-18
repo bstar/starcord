@@ -61,7 +61,7 @@ impl Row {
 /// a channel list built out of them is a channel list whose rows are a
 /// different width on different machines, and on half of them the last cell
 /// lands on the panel border. `#` is what a channel is called anyway.
-fn sigil(kind: ChannelKind) -> char {
+pub(crate) fn sigil(kind: ChannelKind) -> char {
     match kind {
         ChannelKind::GuildAnnouncement => '!',
         ChannelKind::GuildForum | ChannelKind::GuildMedia => '=',
