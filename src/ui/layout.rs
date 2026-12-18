@@ -86,6 +86,10 @@ pub struct Regions {
     modules: [Rect; 5],
     pub panes: panes::Layout<ModuleId>,
     pub status: Rect,
+    /// Whether the rectangles were handed in by [`LayoutState::place`] rather
+    /// than solved: the pane tree then only orders focus, and a hit is
+    /// answered from the rectangles themselves.
+    placed: bool,
 }
 
 impl Regions {
@@ -95,6 +99,12 @@ impl Regions {
 
     /// Which module a cell is in.
     pub fn hit(&self, x: u16, y: u16) -> Option<ModuleId> {
+        if self.placed {
+            return COLUMN.into_iter().find(|m| {
+                let r = self.rect_of(*m);
+                x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+            });
+        }
         self.panes.hit(x, y)
     }
 }
@@ -111,6 +121,10 @@ pub struct LayoutState {
     pub list_rows: u16,
     pub drag: Option<Drag>,
     pub last: Option<Regions>,
+    /// Every list has a column of its own, so none of them is folded. Set by
+    /// [`place`](Self::place) and cleared by [`regions`](Self::regions): the
+    /// accordion is what one column costs, not something the lists are.
+    wide: bool,
 }
 
 impl LayoutState {
@@ -121,7 +135,34 @@ impl LayoutState {
             list_rows,
             drag: None,
             last: None,
+            wide: false,
         }
+    }
+
+    /// One frame's geometry from rectangles somebody else worked out.
+    ///
+    /// The graphical presentation gives every module a column of its own and
+    /// measures them in pixels; the widgets still draw into cells, so it hands
+    /// each one the cells it has room for. Nothing here checks that they tile:
+    /// they are regions of a buffer nobody sees whole.
+    pub fn place(&mut self, area: Rect, modules: [Rect; 5], status: Rect) -> &Regions {
+        let order = Rect {
+            width: area.width.max(COLUMN.len() as u16),
+            height: area.height.max(1),
+            ..area
+        };
+        let panes = Node::row(COLUMN.into_iter().map(Node::pane).collect())
+            .layout(order)
+            .expect("unique application pane IDs");
+        self.focus.reconcile(&panes);
+        self.wide = true;
+        self.last.insert(Regions {
+            area,
+            modules,
+            panes,
+            status,
+            placed: true,
+        })
     }
 
     /// The whole geometry of one frame, or `None` when the terminal is too
@@ -137,6 +178,7 @@ impl LayoutState {
         pad: (u16, u16),
         wanted: u16,
     ) -> Option<&Regions> {
+        self.wide = false;
         let area = inset(full, pad);
         if area.width < MIN_COLS || area.height < MIN_ROWS {
             self.last = None;
@@ -193,6 +235,7 @@ impl LayoutState {
             modules,
             panes,
             status,
+            placed: false,
         });
         self.last.as_ref()
     }
@@ -216,7 +259,12 @@ impl LayoutState {
     }
 
     pub fn is_expanded(&self, m: ModuleId) -> bool {
-        self.expanded == Some(m)
+        self.expanded == Some(m) || (self.wide && m.is_list())
+    }
+
+    /// Whether every list is showing at once.
+    pub fn is_wide(&self) -> bool {
+        self.wide
     }
 
     /// Focus a module, opening it if it is a list.
@@ -565,6 +613,41 @@ mod tests {
             None,
             "the status is not a module"
         );
+    }
+
+    /// Placed rectangles are answered as they were given, and no list is
+    /// folded while they stand.
+    #[test]
+    fn placed_rectangles_are_hit_as_given_and_fold_nothing() {
+        let mut s = state();
+        s.focus_set(ModuleId::Compose);
+        let modules = [
+            Rect::new(0, 0, 10, 20),
+            Rect::new(10, 0, 30, 12),
+            Rect::new(40, 0, 80, 30),
+            Rect::new(120, 0, 80, 6),
+            Rect::new(200, 0, 30, 9),
+        ];
+        let r = s
+            .place(Rect::new(0, 0, 230, 31), modules, Rect::new(0, 30, 100, 1))
+            .clone();
+        for m in COLUMN {
+            let rect = r.rect_of(m);
+            assert_eq!(r.hit(rect.x, rect.y), Some(m));
+            assert_eq!(r.hit(rect.right() - 1, rect.bottom() - 1), Some(m));
+        }
+        assert_eq!(r.hit(15, 20), None, "below the second module is nothing");
+        assert!(s.is_wide());
+        for m in COLUMN {
+            assert_eq!(s.is_expanded(m), m.is_list(), "{m:?}");
+        }
+        assert_eq!(s.focus(), ModuleId::Compose);
+        assert_eq!(s.focus_target(true), ModuleId::Members);
+
+        // The column takes the accordion back.
+        s.regions(Rect::new(0, 0, 100, 30), 3, (0, 0), 3);
+        assert!(!s.is_wide());
+        assert!(!s.is_expanded(ModuleId::Members));
     }
 
     /// What the accordion is, stated once: whatever order anything is asked

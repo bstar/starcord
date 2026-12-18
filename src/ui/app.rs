@@ -176,9 +176,32 @@ pub struct ViewData {
     pub sources: Sources,
 }
 
+/// Where the graphical presentation wants this frame drawn.
+///
+/// It measures in pixels and gives every module a column of its own; the
+/// widgets still draw into cells, so it says which cells each one has. The
+/// overlays get a grid to themselves, because the modules' cells are regions
+/// of a buffer nobody sees whole and a dialogue centred in that is centred
+/// in nothing.
+#[derive(Debug, Clone)]
+pub(crate) struct Plan {
+    pub area: Rect,
+    pub modules: [Rect; 5],
+    pub status: Rect,
+    pub overlay: Rect,
+    /// Height of a cell over its width, as the pictures will be drawn.
+    pub aspect: f32,
+    /// Pictures the presentation draws itself and the widgets never ask for.
+    pub wants: Vec<(crate::discord::media::MediaKey, (u32, u32))>,
+}
+
 pub struct App {
     #[cfg(all(feature = "native", unix))]
     native_paint: Option<native::Paint>,
+    /// Set for a frame by the graphical presentation, and by nothing else.
+    plan: Option<Plan>,
+    /// The overlays of a planned frame, on the grid the plan gave them.
+    plan_overlay: Option<Buffer>,
     core: Handle,
     cfg: Config,
     cfg_path: PathBuf,
@@ -256,6 +279,8 @@ impl App {
         Self {
             #[cfg(all(feature = "native", unix))]
             native_paint: None,
+            plan: None,
+            plan_overlay: None,
             layout: LayoutState::new(cfg.ui.list_rows),
             look: Look {
                 theme,
@@ -3149,19 +3174,33 @@ impl App {
             layout::content_width(area, self.look.padding),
         );
         let wanted = self.wanted_rows();
-        let Some(regions) = self
-            .layout
-            .regions(area, composer_rows, self.look.padding, wanted)
-            .cloned()
-        else {
-            too_small(area, buf, &self.look.theme);
-            return;
+        let plan = self.plan.take();
+        self.plan_overlay = None;
+        let regions = match &plan {
+            Some(plan) => self
+                .layout
+                .place(plan.area, plan.modules, plan.status)
+                .clone(),
+            None => {
+                let Some(regions) = self
+                    .layout
+                    .regions(area, composer_rows, self.look.padding, wanted)
+                    .cloned()
+                else {
+                    too_small(area, buf, &self.look.theme);
+                    return;
+                };
+                regions
+            }
         };
 
         let focus = self.layout.focus();
         // Everything asked for after this counts as on screen; what is not
         // asked for again before `end_frame` has scrolled away.
         self.chat.media.begin_frame();
+        for (key, pixels) in plan.iter().flat_map(|plan| &plan.wants) {
+            self.chat.media.want_pixels(key, *pixels);
+        }
         let mut icons: Vec<(guilds::Icon, Rect)> = Vec::new();
         for module in COLUMN {
             let rect = regions.rect_of(module);
@@ -3207,7 +3246,11 @@ impl App {
                         cfg: &self.cfg,
                         focused,
                         pictures: self.pictures(),
-                        aspect: self.look.graphics.cell_aspect().unwrap_or(2.0),
+                        aspect: plan
+                            .as_ref()
+                            .map(|plan| plan.aspect)
+                            .or_else(|| self.look.graphics.cell_aspect())
+                            .unwrap_or(2.0),
                         me: self.core.state().me().map(|u| u.id),
                         tz: self.tz.clone(),
                     };
@@ -3254,6 +3297,23 @@ impl App {
         // pass: a `Clear` wipes the cells a protocol image lives in, so the
         // panels' pictures have to be down before this and the overlay's after
         // it.
+        if let Some(plan) = plan {
+            // The caret is the presentation's to draw: it knows where the
+            // text under it ended up.
+            let mut second = Buffer::empty(plan.overlay);
+            let over = self.over.render(
+                plan.overlay,
+                &mut second,
+                &self.look.theme,
+                &self.cfg,
+                &self.chat.media,
+            );
+            self.paint_overlay(over, &mut second, &mut drawn);
+            self.plan_overlay = Some(second);
+            self.look.graphics.forget_unused(&drawn);
+            self.finish_pictures();
+            return;
+        }
         let over = self
             .over
             .render(area, buf, &self.look.theme, &self.cfg, &self.chat.media);
