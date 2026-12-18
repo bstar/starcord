@@ -75,6 +75,9 @@ impl History {
     }
 }
 
+/// How many pins one request asks for.
+pub const PINS: u8 = 50;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
     /// The current account. The only way to validate a token, and the first
@@ -121,6 +124,13 @@ pub enum Route {
     AddReaction(ChannelId, MessageId, EmojiRef),
     /// Take it off again.
     RemoveReaction(ChannelId, MessageId, EmojiRef),
+    /// What is pinned in a channel. One page of fifty, which is also the most
+    /// a channel was allowed to hold for most of Discord's life.
+    Pins(ChannelId),
+    /// Pin a message, for everybody who can see the channel.
+    Pin(ChannelId, MessageId),
+    /// Take a pin off again.
+    Unpin(ChannelId, MessageId),
     /// Open a DM with somebody.
     ///
     /// Reachable only through `ops::open::open_dm`, which refuses unless the
@@ -248,6 +258,7 @@ impl Route {
             | Route::Experiments
             | Route::ChannelMessages { .. }
             | Route::Gifs(_)
+            | Route::Pins(_)
             | Route::Search { .. } => reqwest::Method::GET,
             Route::RemoteAuthLogin
             | Route::CreateMessage(_)
@@ -259,8 +270,11 @@ impl Route {
             Route::EditMessage(_, _) => reqwest::Method::PATCH,
             // A reaction is a PUT rather than a POST because adding one twice
             // has to be the same as adding it once.
-            Route::AddReaction(_, _, _) => reqwest::Method::PUT,
-            Route::DeleteMessage(_, _) | Route::RemoveReaction(_, _, _) => reqwest::Method::DELETE,
+            // And a pin for the same reason.
+            Route::AddReaction(_, _, _) | Route::Pin(_, _) => reqwest::Method::PUT,
+            Route::DeleteMessage(_, _) | Route::RemoveReaction(_, _, _) | Route::Unpin(_, _) => {
+                reqwest::Method::DELETE
+            }
         }
     }
 
@@ -299,6 +313,12 @@ impl Route {
                 "/channels/{channel}/messages/{message}/reactions/{}/@me",
                 escape(&emoji.key())
             )),
+            Route::Pins(channel) => {
+                Cow::Owned(format!("/channels/{channel}/messages/pins?limit={PINS}"))
+            }
+            Route::Pin(channel, message) | Route::Unpin(channel, message) => {
+                Cow::Owned(format!("/channels/{channel}/messages/pins/{message}"))
+            }
             Route::CreateDm => Cow::Borrowed("/users/@me/channels"),
             Route::Search { scope, query } => Cow::Owned(match scope {
                 SearchIn::Guild(guild) => {
@@ -385,6 +405,13 @@ impl Route {
             }
             Route::RemoveReaction(channel, _, _) => {
                 Cow::Owned(format!("DELETE /channels/{channel}/messages/:id/reactions"))
+            }
+            Route::Pins(channel) => Cow::Owned(format!("GET /channels/{channel}/messages/pins")),
+            Route::Pin(channel, _) => {
+                Cow::Owned(format!("PUT /channels/{channel}/messages/pins/:id"))
+            }
+            Route::Unpin(channel, _) => {
+                Cow::Owned(format!("DELETE /channels/{channel}/messages/pins/:id"))
             }
             Route::CreateDm => Cow::Borrowed("POST /users/@me/channels"),
             // The major parameter is the guild or the channel; the words are

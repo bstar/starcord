@@ -303,6 +303,72 @@ pub async fn remove_reaction(
     .await
 }
 
+/// What is pinned in a channel, newest pin first.
+///
+/// Like a search, this is returned and not stored: a pin can be years older
+/// than anything in the window somebody is reading.
+pub async fn pins(
+    http: &Http,
+    channel: ChannelId,
+) -> Result<Vec<std::sync::Arc<Message>>, HttpError> {
+    let response: serde_json::Value = http.request(Route::Pins(channel), None::<&()>).await?;
+    Ok(pins_of(response))
+}
+
+/// The messages in a pins response, whichever of its two shapes arrived.
+///
+/// Discord has served this as a bare array of messages and, since the pin
+/// limit was raised, as `{items: [{pinned_at, message}], has_more}`. Both are
+/// read, for the reason READY's two shapes are: Discord has shipped both.
+/// One entry that does not parse is skipped and does not cost the list.
+fn pins_of(response: serde_json::Value) -> Vec<std::sync::Arc<Message>> {
+    let entries = match response {
+        serde_json::Value::Array(entries) => entries,
+        serde_json::Value::Object(mut object) => match object.remove("items") {
+            Some(serde_json::Value::Array(entries)) => entries,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let message = match entry {
+                serde_json::Value::Object(mut object) if object.contains_key("message") => {
+                    object.remove("message")?
+                }
+                other => other,
+            };
+            match serde_json::from_value::<Message>(message) {
+                Ok(message) => Some(std::sync::Arc::new(message)),
+                Err(e) => {
+                    tracing::debug!("a pinned message did not parse: {e}");
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// Pin a message, or take its pin off.
+///
+/// A `PUT` and a `DELETE`, so asking twice is asking once. Whether this
+/// account may is Discord's to say: the answer to somebody without the
+/// permission is a 403, and it is reported as one.
+pub async fn set_pinned(
+    http: &Http,
+    channel: ChannelId,
+    message: MessageId,
+    pinned: bool,
+) -> Result<(), HttpError> {
+    let route = if pinned {
+        Route::Pin(channel, message)
+    } else {
+        Route::Unpin(channel, message)
+    };
+    http.request(route, None::<&()>).await
+}
+
 /// The typing indicator.
 ///
 /// Rate-limited by the caller rather than here: see `ops::typing`, which sends
@@ -565,6 +631,106 @@ pub async fn gifs_suggest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pin(id: u64) -> serde_json::Value {
+        serde_json::json!({
+            "id": id.to_string(),
+            "channel_id": "7",
+            "content": "kept",
+            "pinned": true,
+            "author": {"id": "2", "username": "alex"}
+        })
+    }
+
+    #[test]
+    fn pins_are_read_from_either_shape_and_a_bad_one_is_skipped() {
+        let ids = |v| pins_of(v).iter().map(|m| m.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(serde_json::json!([pin(3), pin(1)])),
+            vec![MessageId(3), MessageId(1)]
+        );
+        assert_eq!(
+            ids(serde_json::json!({
+                "items": [
+                    {"pinned_at": "2026-01-01T00:00:00Z", "message": pin(3)},
+                    {"pinned_at": "2026-01-01T00:00:00Z", "message": {"id": []}},
+                    {"pinned_at": "2025-01-01T00:00:00Z", "message": pin(1)}
+                ],
+                "has_more": false
+            })),
+            vec![MessageId(3), MessageId(1)]
+        );
+        assert!(pins_of(serde_json::json!({"items": 4})).is_empty());
+        assert!(pins_of(serde_json::json!("no")).is_empty());
+    }
+
+    #[test]
+    fn a_pin_and_its_removal_are_one_path_and_two_allowances() {
+        let (pin, unpin) = (
+            Route::Pin(ChannelId(7), MessageId(9)),
+            Route::Unpin(ChannelId(7), MessageId(9)),
+        );
+        assert_eq!(pin.path(), "/channels/7/messages/pins/9");
+        assert_eq!(pin.path(), unpin.path());
+        assert_eq!(pin.method(), reqwest::Method::PUT);
+        assert_eq!(unpin.method(), reqwest::Method::DELETE);
+        assert_ne!(pin.bucket(), unpin.bucket());
+        assert_eq!(
+            pin.bucket(),
+            Route::Pin(ChannelId(7), MessageId(10)).bucket(),
+            "the message is not part of the allowance"
+        );
+        assert_eq!(
+            Route::Pins(ChannelId(7)).path(),
+            "/channels/7/messages/pins?limit=50"
+        );
+    }
+
+    fn any_json() -> impl proptest::strategy::Strategy<Value = serde_json::Value> {
+        use proptest::prelude::*;
+        let leaf = prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::from),
+            any::<i64>().prop_map(serde_json::Value::from),
+            "[a-z0-9_ ]{0,12}".prop_map(serde_json::Value::from),
+        ];
+        leaf.prop_recursive(4, 48, 6, |inner| {
+            prop_oneof![
+                proptest::collection::vec(inner.clone(), 0..6).prop_map(serde_json::Value::from),
+                proptest::collection::vec(
+                    (
+                        prop_oneof![
+                            Just("items".to_string()),
+                            Just("message".to_string()),
+                            Just("id".to_string()),
+                            Just("author".to_string()),
+                            "[a-z_]{1,8}"
+                        ],
+                        inner
+                    ),
+                    0..6
+                )
+                .prop_map(|pairs| serde_json::Value::Object(pairs.into_iter().collect())),
+            ]
+        })
+    }
+
+    proptest::proptest! {
+        /// Whatever comes back, reading it for pins neither panics nor
+        /// invents a message out of something that was not one.
+        #[test]
+        fn any_json_is_read_for_pins_without_panicking(value in any_json()) {
+            let entries = match &value {
+                serde_json::Value::Array(a) => a.len(),
+                serde_json::Value::Object(o) => o
+                    .get("items")
+                    .and_then(|i| i.as_array())
+                    .map_or(0, Vec::len),
+                _ => 0,
+            };
+            proptest::prop_assert!(pins_of(value).len() <= entries);
+        }
+    }
 
     #[test]
     fn a_refresh_asks_by_url_and_answers_by_url() {

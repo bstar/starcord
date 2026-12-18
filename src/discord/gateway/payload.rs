@@ -124,7 +124,7 @@ pub enum Dispatch {
     ChannelUpdate(Box<Channel>),
     ChannelDelete(Box<Channel>),
     /// The pinned messages in a channel changed. Only the timestamp arrives;
-    /// what is pinned is a separate request nothing makes yet.
+    /// what is pinned is a separate request, made when somebody asks to see.
     ChannelPinsUpdate {
         channel_id: ChannelId,
         last_pin_timestamp: Option<String>,

@@ -20,6 +20,7 @@
 
 pub mod ack;
 pub mod open;
+pub mod pins;
 pub mod reactions;
 pub mod search;
 pub mod send;

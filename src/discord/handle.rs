@@ -267,6 +267,19 @@ pub enum Command {
         emoji: EmojiRef,
     },
 
+    /// Ask what is pinned in a channel. Answered by [`Event::Pins`].
+    LoadPins {
+        id: RequestId,
+        channel: ChannelId,
+    },
+    /// Pin a message or take its pin off. One message, asked for by name:
+    /// there is no way to say "all of them".
+    SetPinned {
+        channel: ChannelId,
+        message: MessageId,
+        pinned: bool,
+    },
+
     /// Refused unless the other account is already a friend.
     OpenDm(UserId),
     Search {
@@ -329,6 +342,8 @@ impl Command {
             Command::SaveSession => "SaveSession",
             Command::AddReaction { .. } => "AddReaction",
             Command::RemoveReaction { .. } => "RemoveReaction",
+            Command::LoadPins { .. } => "LoadPins",
+            Command::SetPinned { .. } => "SetPinned",
             Command::OpenDm(_) => "OpenDm",
             Command::Search { .. } => "Search",
             Command::FetchMedia(_) => "FetchMedia",
@@ -521,6 +536,14 @@ pub enum Event {
     Search {
         id: RequestId,
         result: Result<SearchPage, String>,
+    },
+    /// What is pinned in a channel, newest pin first. Carried, like a search
+    /// page and for the same reason: a pin is not part of the window anybody
+    /// is reading.
+    Pins {
+        id: RequestId,
+        channel: ChannelId,
+        result: Result<Vec<Arc<crate::discord::model::Message>>, String>,
     },
     /// Events were dropped. Whatever the UI believes about its incremental
     /// state is now suspect; re-read everything.

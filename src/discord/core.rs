@@ -531,6 +531,19 @@ impl Core {
                 ranges,
             } => ops::open::request_members(&self.ops, guild, channel, &ranges),
 
+            Command::LoadPins { id, channel } => {
+                let ops = self.ops.clone();
+                tokio::spawn(async move { ops::pins::load(&ops, id, channel).await });
+            }
+            Command::SetPinned {
+                channel,
+                message,
+                pinned,
+            } => {
+                let ops = self.ops.clone();
+                tokio::spawn(async move { ops::pins::set(&ops, channel, message, pinned).await });
+            }
+
             Command::Search { id, scope, query } => {
                 let ops = self.ops.clone();
                 tokio::spawn(async move { ops::search::search(&ops, id, scope, query).await });
