@@ -11,6 +11,12 @@ and this project uses [semantic versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- **Forwarded messages and stickers are drawn.** A forward was a name and a
+  time over nothing, because what it carries is not in `content`; it is now
+  a line saying `forwarded` over what was said, barred like a quote, with its
+  pictures, files and cards. A sticker is its picture where the terminal
+  draws pictures and the sticker is a PNG, and `[sticker name]` everywhere
+  else -- a Lottie sticker is a program rather than a picture, and is named.
 - **Pins.** `P`, or `pins` in the conversation's header, lists what is pinned
   in the open channel -- who, when and the first line -- and `enter` goes to
   one, the way a search result is gone to. `p` on a message pins it, or takes

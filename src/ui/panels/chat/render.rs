@@ -38,7 +38,7 @@ use crate::config::{Spoilers, Timestamps};
 use crate::discord::markdown::ast::{Block, Emoji, Inline, ListItem, Mention};
 use crate::discord::markdown::parse;
 use crate::discord::media::MediaKey;
-use crate::discord::model::{Attachment, Embed, EmbedKind, Message, PartialEmoji};
+use crate::discord::model::{Attachment, Embed, EmbedKind, Message, PartialEmoji, StickerItem};
 use crate::discord::snowflake::{ChannelId, MessageId, RoleId, UserId};
 use crate::ui::panels::rgb;
 use crate::ui::theme::Theme;
@@ -59,6 +59,13 @@ const SPOILER_FILL: char = '\u{2592}';
 /// Indented by one, because the first column of every row belongs to the
 /// cursor bar and a corner drawn under it is a corner nobody sees.
 const REPLY_LEAD: &str = " \u{256d} \u{21a9} ";
+/// What stands over a forwarded message.
+const FORWARD_LEAD: &str = "\u{21aa} forwarded";
+/// What a sticker says it is. Discord draws them 160 pixels square whatever
+/// the file holds, so that is the size the rows are reserved from.
+const STICKER_PX: u32 = 160;
+/// And the most rows one may have: a sticker is a gesture, not a photograph.
+const STICKER_ROWS: u16 = 8;
 /// What marks a video or a gifv that this terminal will not play.
 const PLAY: &str = " \u{25b6} ";
 
@@ -347,8 +354,10 @@ pub fn render(msg: &Message, first_in_group: bool, ctx: &RenderCtx<'_>) -> Rende
     let doc = parse(&msg.content);
     w.blocks(&doc.blocks, ctx.gutter());
 
+    w.forwarded(msg);
     w.thread_line(msg);
-    w.attachments(msg);
+    w.attachments(msg.id, &msg.attachments);
+    w.stickers(&msg.sticker_items);
     if ctx.show_embeds {
         w.embeds(msg);
     }
@@ -893,14 +902,88 @@ impl<'a> Writer<'a> {
 
     // -- what hangs off a message ------------------------------------------
 
-    fn attachments(&mut self, msg: &Message) {
+    /// What a forward carries, under a line saying that it is one.
+    ///
+    /// Barred like a quote, because that is what it is: somebody else's
+    /// words, set apart from whatever the forwarder added. Its pictures are
+    /// named by the message that carries them -- the copy is this message's,
+    /// and the original may be somewhere this account cannot see.
+    fn forwarded(&mut self, msg: &Message) {
         let gutter = self.ctx.gutter();
-        for attachment in &msg.attachments {
+        for snapshot in &msg.message_snapshots {
+            let inner = &snapshot.message;
+            self.flush();
+            self.row_of(vec![
+                Span::raw(" ".repeat(usize::from(gutter))),
+                Span::styled(
+                    FORWARD_LEAD,
+                    Style::default()
+                        .fg(rgb(self.theme.chat.system_fg))
+                        .add_modifier(Modifier::ITALIC),
+                ),
+            ]);
+            self.plain.push_str("forwarded\n");
+            if !inner.content.is_empty() {
+                let doc = parse(&inner.content);
+                self.blocks(&[Block::Quote(doc.blocks)], gutter);
+            }
+            self.attachments(msg.id, &inner.attachments);
+            self.stickers(&inner.sticker_items);
+            if self.ctx.show_embeds {
+                for embed in &inner.embeds {
+                    self.embed(embed);
+                }
+            }
+        }
+    }
+
+    /// A sticker: the picture where it is one this client draws, and its name
+    /// in brackets where it is not -- a Lottie file is a program, not a
+    /// picture -- or where nothing is drawn at all.
+    fn stickers(&mut self, stickers: &[StickerItem]) {
+        let gutter = self.ctx.gutter();
+        for sticker in stickers {
+            self.flush();
+            let chip = format!("[sticker {}]", sticker.name);
+            let key = MediaKey::Sticker { id: sticker.id.0 };
+            // 1 is a PNG and 2 an APNG, which the same address serves.
+            let (cols, rows) = if matches!(sticker.format_type, 1 | 2) {
+                self.box_for(
+                    (Some(STICKER_PX), Some(STICKER_PX)),
+                    &key,
+                    gutter,
+                    self.ctx.max_image_rows.min(STICKER_ROWS),
+                )
+            } else {
+                (0, 0)
+            };
+            if rows == 0 {
+                self.chip(gutter, &chip);
+                continue;
+            }
+            self.out.images.push(ImageSlot {
+                row: self.row(),
+                col: gutter,
+                cols,
+                rows,
+                key,
+                kind: SlotKind::Still,
+                alt: chip,
+            });
+            for _ in 0..rows {
+                self.placeholder_row(gutter, cols);
+            }
+        }
+    }
+
+    fn attachments(&mut self, message: MessageId, attachments: &[Attachment]) {
+        let gutter = self.ctx.gutter();
+        for attachment in attachments {
             self.flush();
             let row = self.row();
             let chip = attachment_chip(attachment);
             let key = MediaKey::Attachment {
-                message: msg.id,
+                message,
                 id: attachment.id.0,
                 url: attachment.url.clone(),
             };
@@ -2033,6 +2116,104 @@ mod tests {
         let none = render(&message, true, &ctx);
         assert!(none.images.is_empty());
         assert_eq!(none.height, flat.height);
+    }
+
+    /// A forward is drawn: what was said, barred, under a line saying so,
+    /// with its files. Before this it was a name and a time over nothing.
+    #[test]
+    fn a_forward_shows_what_was_forwarded() {
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "id": "9",
+            "channel_id": "1",
+            "author": {"id": "2", "username": "alex"},
+            "content": "",
+            "message_reference": {"type": 1, "message_id": "5", "channel_id": "3"},
+            "message_snapshots": [{"message": {
+                "content": "the ferry leaves at nine",
+                "timestamp": "2026-01-02T03:04:05+00:00",
+                "attachments": [{
+                    "id": "600", "filename": "timetable.pdf", "size": 2048,
+                    "url": "https://cdn.invalid/timetable.pdf"
+                }],
+                "sticker_items": [{"id": "77", "name": "wave", "format_type": 3}]
+            }}]
+        }))
+        .unwrap();
+        assert!(message.is_forward() && !message.is_empty());
+        assert_eq!(message.reply_target(), None, "a forward is not a reply");
+
+        let rows = rows(&message, 60);
+        let at = |needle: &str| {
+            rows.iter()
+                .position(|r| r.contains(needle))
+                .unwrap_or_else(|| panic!("{needle}: {rows:?}"))
+        };
+        assert!(at("forwarded") < at("the ferry leaves at nine"));
+        assert!(rows[at("the ferry")].contains(QUOTE_BAR), "{rows:?}");
+        assert!(at("timetable.pdf") > at("the ferry"));
+        assert!(at("[sticker wave]") > at("timetable.pdf"));
+        fits(&rows, 60);
+
+        // The file can be opened, and belongs to the message that carries it.
+        let t = theme("terminal");
+        let names = Names::default();
+        let revealed = Revealed::default();
+        let ctx = RenderCtx::new(&t, 60, &names, &revealed);
+        let out = render(&message, true, &ctx);
+        assert_eq!(out.attachments.len(), 1);
+        assert_eq!(out.attachments[0].filename, "timetable.pdf");
+    }
+
+    /// A sticker is its picture where pictures are drawn and it is one, and
+    /// its name everywhere else.
+    #[test]
+    fn a_sticker_is_a_picture_or_its_name() {
+        let mut message = msg("");
+        message.sticker_items = vec![
+            StickerItem {
+                id: crate::discord::snowflake::StickerId(77),
+                name: "wave".into(),
+                format_type: 1,
+            },
+            StickerItem {
+                id: crate::discord::snowflake::StickerId(78),
+                name: "spin".into(),
+                format_type: 3,
+            },
+        ];
+        let t = theme("terminal");
+        let names = Names::default();
+        let revealed = Revealed::default();
+
+        let ctx = RenderCtx::new(&t, 60, &names, &revealed);
+        let flat = render(&message, true, &ctx);
+        let text = text_of(&flat);
+        assert!(
+            text.iter().any(|r| r.contains("[sticker wave]")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter().any(|r| r.contains("[sticker spin]")),
+            "{text:?}"
+        );
+        assert!(flat.images.is_empty());
+
+        let mut ctx = RenderCtx::new(&t, 60, &names, &revealed);
+        ctx.pictures = true;
+        ctx.max_image_rows = 12;
+        let with = render(&message, true, &ctx);
+        assert_eq!(with.images.len(), 1, "only the PNG is a picture");
+        assert_eq!(with.images[0].key, MediaKey::Sticker { id: 77 });
+        assert!(with.images[0].rows <= STICKER_ROWS);
+        let text = text_of(&with);
+        assert!(
+            !text.iter().any(|r| r.contains("[sticker wave]")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter().any(|r| r.contains("[sticker spin]")),
+            "{text:?}"
+        );
     }
 
     /// The rows a picture is given come from what it says it is and from the

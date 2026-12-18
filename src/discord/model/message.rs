@@ -497,6 +497,32 @@ pub struct PartialMember {
     pub premium_since: Option<String>,
 }
 
+/// What a forward carries: a copy of the message as it was, with no author.
+///
+/// Discord leaves the author out on purpose -- a forward says what was said
+/// and not who said it -- and the copy never changes after it is made, so an
+/// edit to the original is not an edit here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MessageSnapshot {
+    #[serde(default)]
+    pub message: SnapshotMessage,
+}
+
+/// The fields of a forwarded message that are drawn.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SnapshotMessage {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, deserialize_with = "lenient_timestamp")]
+    pub timestamp: Option<jiff::Timestamp>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
+    #[serde(default)]
+    pub sticker_items: Vec<StickerItem>,
+}
+
 /// One message.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Message {
@@ -533,6 +559,10 @@ pub struct Message {
     pub flags: u64,
     #[serde(default)]
     pub sticker_items: Vec<StickerItem>,
+    /// What was forwarded, when this is a forward. One today; a list because
+    /// that is what Discord sends.
+    #[serde(default)]
+    pub message_snapshots: Vec<MessageSnapshot>,
     /// What this client sent with the POST, echoed back. A string here even
     /// when it went out as a number, because that is how Discord returns it.
     #[serde(default, deserialize_with = "nonce_as_string")]
@@ -609,6 +639,12 @@ impl Message {
             && self.attachments.is_empty()
             && self.embeds.is_empty()
             && self.sticker_items.is_empty()
+            && self.message_snapshots.is_empty()
+    }
+
+    /// Whether this is somebody passing on what was said elsewhere.
+    pub fn is_forward(&self) -> bool {
+        !self.message_snapshots.is_empty()
     }
 
     /// Take the fields a MESSAGE_UPDATE carries and leave the rest alone.
