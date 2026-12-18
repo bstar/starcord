@@ -101,6 +101,7 @@ pub enum Action {
     MarkRead,
     RevealSpoiler,
     TogglePin,
+    Pins,
     LoadOlder,
     ToBottom,
     CopyMessageLink,
@@ -435,6 +436,12 @@ pub const BINDINGS: &[Binding] = &[
         action: Action::TogglePin,
         keys: "p",
         label: "pin, unpin",
+        group: "chat",
+    },
+    Binding {
+        action: Action::Pins,
+        keys: "P",
+        label: "what is pinned",
         group: "chat",
     },
     Binding {

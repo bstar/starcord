@@ -765,3 +765,81 @@ fn a_settings_row_changes_the_program() {
     a.change_setting(Setting::Avatars, true);
     assert_ne!(a.cfg.chat.show_avatars, before);
 }
+
+/// `p` asks before anything leaves, yes sends exactly one pin, and the list
+/// behind `P` then has the message in it and goes to it.
+#[test]
+fn a_pin_is_asked_about_sent_once_and_then_listed() {
+    use starcore::crossterm::event::{KeyCode, KeyModifiers};
+    let (mut a, mut idle) = loaded();
+    a.open_channel(CHANNEL);
+    idle.pump();
+    a.tick();
+    frame(&mut a, 120, 40);
+    let target = a
+        .core
+        .state()
+        .messages(CHANNEL)
+        .and_then(|store| store.newest().map(|m| m.id))
+        .expect("the fixture has a conversation");
+    a.chat.select(target);
+    idle.sent();
+
+    a.handle(Action::TogglePin);
+    assert!(a.over.open(), "the pin was not asked about");
+    assert!(
+        !idle
+            .sent()
+            .iter()
+            .any(|c| matches!(c, Command::SetPinned { .. })),
+        "a pin went out before the answer"
+    );
+    a.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let sent = idle.sent();
+    let pins: Vec<_> = sent
+        .iter()
+        .filter(|c| matches!(c, Command::SetPinned { .. }))
+        .collect();
+    assert!(
+        matches!(
+            pins.as_slice(),
+            [Command::SetPinned { channel, message, pinned: true }]
+                if *channel == CHANNEL && *message == target
+        ),
+        "{pins:?}"
+    );
+
+    // What the core would have made of it, and then the list.
+    {
+        let mut state = idle.state().write().unwrap();
+        state
+            .messages_mut(CHANNEL)
+            .update(target, &serde_json::json!({ "pinned": true }));
+        state.touch();
+    }
+    a.handle(Action::Pins);
+    // The list's own request leaves on the next turn of the loop.
+    a.tick();
+    idle.pump();
+    a.tick();
+    let list = a.over.search.as_ref().expect("the list of pins opened");
+    assert!(list.is_pins());
+    assert_eq!(
+        list.hits.iter().map(|h| h.message).collect::<Vec<_>>(),
+        vec![target]
+    );
+    let drawn = frame(&mut a, 120, 40);
+    assert!(drawn.contains("pinned in"), "{drawn}");
+
+    a.key(KeyEvent::from(KeyCode::Enter));
+    assert!(a.over.search.is_none(), "return did not go anywhere");
+    assert!(idle.sent().iter().any(
+        |c| matches!(c, Command::JumpTo { channel, message } if *channel == CHANNEL && *message == target)
+    ));
+
+    // And the message says so where it stands.
+    a.chat.select(target);
+    a.handle(Action::TogglePin);
+    let asked = frame(&mut a, 120, 40);
+    assert!(asked.contains("unpin this message"), "{asked}");
+}

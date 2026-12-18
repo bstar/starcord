@@ -211,6 +211,13 @@ response body after ten seconds if no echo carrying it arrives.
 `starcord probe --channel <id> --send "…"` prints both, so a live session says
 which happened.
 
+And one with pins: **the routes are `GET /channels/{id}/messages/pins` and
+`PUT`/`DELETE /channels/{id}/messages/pins/{message}`**, the ones that replaced
+`/channels/{id}/pins`, written from the documented change and not yet seen to
+work for a user account. `api::pins_of` reads both the bare array the old
+route answered with and `{items: [{pinned_at, message}]}`, so the answer's
+shape is not in doubt; the path is. A 404 on opening the list is the sign.
+
 `STARCORD_RECORD_GATEWAY=<dir> starcord probe --token-from-stdin` writes every
 dispatch as `<seq>_<event>.json`. `testdata/gateway/README.md` has the scrub
 procedure. The fixture in that directory today is **synthetic**, hand-written

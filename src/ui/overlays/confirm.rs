@@ -29,6 +29,12 @@ pub enum Pending {
         channel: ChannelId,
         message: MessageId,
     },
+    /// Pinning a message, or taking its pin away.
+    SetPinned {
+        channel: ChannelId,
+        message: MessageId,
+        pinned: bool,
+    },
     /// Quitting with something half-written in the composer.
     Quit,
 }
@@ -47,6 +53,25 @@ impl Confirm {
             title: "delete this message".into(),
             body: summary(preview),
             on_yes: Pending::DeleteMessage { channel, message },
+        }
+    }
+
+    /// Pinning is asked about because everybody in the channel is told: a
+    /// pin posts a line saying who pinned what, and a slip of `p` is not
+    /// something to announce.
+    pub fn pin(channel: ChannelId, message: MessageId, preview: &str, pinned: bool) -> Self {
+        Self {
+            title: if pinned {
+                "pin this message".into()
+            } else {
+                "unpin this message".into()
+            },
+            body: summary(preview),
+            on_yes: Pending::SetPinned {
+                channel,
+                message,
+                pinned,
+            },
         }
     }
 
@@ -177,6 +202,8 @@ pub fn render(area: Rect, buf: &mut Buffer, theme: &Theme, confirm: &Confirm) {
         // is a warning about something that is not true.
         let consequence = match confirm.on_yes {
             Pending::DeleteMessage { .. } => "this cannot be undone",
+            Pending::SetPinned { pinned: true, .. } => "the channel is told who pinned it",
+            Pending::SetPinned { pinned: false, .. } => "it stays in the channel, unpinned",
             Pending::Quit => "what is written is kept for next time",
         };
         buf.set_string(
@@ -225,6 +252,47 @@ mod tests {
             Answer::Quit,
             "except quitting"
         );
+    }
+
+    /// A pin and its removal are different questions with different
+    /// consequences, and neither is "this cannot be undone".
+    #[test]
+    fn a_pin_says_what_it_will_do() {
+        let t = theme("terminal");
+        let area = Rect::new(0, 0, 60, 12);
+        let text = |confirm: &Confirm| {
+            let mut buf = Buffer::empty(area);
+            render(area, &mut buf, &t, confirm);
+            (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let pin = Confirm::pin(ChannelId(1), MessageId(2), "the rules", true);
+        assert_eq!(
+            pin.on_yes,
+            Pending::SetPinned {
+                channel: ChannelId(1),
+                message: MessageId(2),
+                pinned: true
+            }
+        );
+        let drawn = text(&pin);
+        assert!(drawn.contains("pin this message") && drawn.contains("the rules"));
+        assert!(drawn.contains("the channel is told"), "{drawn}");
+
+        let unpin = text(&Confirm::pin(
+            ChannelId(1),
+            MessageId(2),
+            "the rules",
+            false,
+        ));
+        assert!(unpin.contains("unpin this message"), "{unpin}");
+        assert!(!unpin.contains("cannot be undone"), "{unpin}");
     }
 
     #[test]

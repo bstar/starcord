@@ -39,6 +39,7 @@ pub mod search;
 pub mod settings;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use starcore::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -258,6 +259,19 @@ impl Overlays {
     ) -> bool {
         match &mut self.search {
             Some(search) => search.arrived(id, result, name_of),
+            None => false,
+        }
+    }
+
+    /// What is pinned, for the list that asked.
+    pub fn pins_arrived(
+        &mut self,
+        id: RequestId,
+        result: Result<Vec<Arc<Message>>, String>,
+        name_of: impl Fn(&Message) -> (String, String),
+    ) -> bool {
+        match &mut self.search {
+            Some(search) => search.pins_arrived(id, result, name_of),
             None => false,
         }
     }

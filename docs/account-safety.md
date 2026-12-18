@@ -55,6 +55,10 @@ would have pressed a key for it.
   Discord's own assets and cached for a day.
 - **Presence is `online` with no activity.** No Rich Presence, ever. That is
   STAR/AMP's job, over a local desktop socket, with no token involved.
+- **A pin is one message, asked about first.** `p` pins or unpins the message
+  under the cursor after a yes, because a pin is announced to the whole
+  channel. There is no way to pin or unpin more than one at a time, and the
+  list of pins is fetched when somebody opens it and at no other moment.
 - **Requests are paced.** The rate limiter waits before sending rather than
   reacting to a 429, because on a user account a 429 is not a retry, it is a
   line in somebody's ledger. Typing goes out at most once every nine seconds

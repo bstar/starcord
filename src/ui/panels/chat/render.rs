@@ -611,6 +611,13 @@ impl<'a> Writer<'a> {
                 Style::default().fg(rgb(t.chat.time_fg)),
             ));
         }
+        if msg.pinned {
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                "\u{b7} pinned",
+                Style::default().fg(rgb(t.chat.time_fg)),
+            ));
+        }
         self.row_of(spans);
     }
 
@@ -1711,6 +1718,8 @@ pub struct Key {
     pub message: MessageId,
     /// When it was last edited, so an edit misses.
     pub edited: i64,
+    /// A pin is not an edit, and the header says which messages have one.
+    pub pinned: bool,
     pub width: u16,
     pub theme: u64,
     pub reactions: u64,
@@ -2460,6 +2469,7 @@ mod tests {
         let base = Key {
             message: MessageId(1),
             edited: 0,
+            pinned: false,
             width: 40,
             theme: 1,
             reactions: 0,
@@ -2560,6 +2570,7 @@ mod tests {
                 Key {
                     message: MessageId(1),
                     edited: 0,
+                    pinned: false,
                     width,
                     theme: 0,
                     reactions: 0,
@@ -2576,6 +2587,7 @@ mod tests {
             Key {
                 message: MessageId(2),
                 edited: 0,
+                pinned: false,
                 width: 30,
                 theme: 0,
                 reactions: 0,
@@ -2603,6 +2615,7 @@ mod tests {
                 Key {
                     message: MessageId(id),
                     edited: 0,
+                    pinned: false,
                     width: 30,
                     theme: 0,
                     reactions: 0,

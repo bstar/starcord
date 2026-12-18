@@ -45,7 +45,7 @@ a short list of rough edges below.
 
 | Area | State |
 | --- | --- |
-| Pinning | `p` is in the key table and says so: `Command` has no pin, deliberately, and adding one is a milestone of its own |
+| Pinning | written against the documented routes and not yet tried on a live session: `P` lists what is pinned, `p` pins or unpins after asking. Whether this account may pin in a channel is Discord's to say, and a refusal is reported rather than predicted |
 | A wedged window in some terminals | starting under a terminal that answers the graphics capability query slowly -- a multiplexer passing it through, most often -- can leave the client not drawing and echoing what is typed. It is the query's reader restoring the terminal's mode after the client has taken it. `[ui] graphics = "off"` avoids the query where the environment does not suggest a protocol; `ctrl+l` redraws once it is back |
 | Right-clicking | the message menu is drawn and tested, and could not be driven by a synthetic click in the harness used to check it by eye |
 

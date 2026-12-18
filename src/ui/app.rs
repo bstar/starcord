@@ -635,21 +635,19 @@ impl App {
             }
             Event::Search { id, result } => {
                 let state = self.core.state();
-                let tz = self.tz.clone();
-                let name_of = |msg: &crate::discord::model::Message| {
-                    let guild = state.channel(msg.channel_id).and_then(|c| c.guild_id);
-                    (
-                        state.display_name(guild, msg.author.id),
-                        msg.timestamp
-                            .map(|t| {
-                                t.to_zoned(tz.clone())
-                                    .strftime("%Y-%m-%d %H:%M")
-                                    .to_string()
-                            })
-                            .unwrap_or_default(),
-                    )
-                };
+                let name_of = |msg: &crate::discord::model::Message| said_by(&state, &self.tz, msg);
                 let used = self.over.search_arrived(id, result, name_of);
+                drop(state);
+                if used {
+                    self.view.stale = true;
+                }
+            }
+            // The channel is not checked: the list drops an answer it did not
+            // ask for, by its request.
+            Event::Pins { id, result, .. } => {
+                let state = self.core.state();
+                let name_of = |msg: &crate::discord::model::Message| said_by(&state, &self.tz, msg);
+                let used = self.over.pins_arrived(id, result, name_of);
                 drop(state);
                 if used {
                     self.view.stale = true;
@@ -1810,9 +1808,8 @@ impl App {
                 self.note("nothing open to look at")
             }
 
-            // Pinning needs a route the core does not have: `Command` has no
-            // pin, deliberately, and adding one is a milestone of its own.
-            Action::TogglePin => self.note("pinning is not here yet"),
+            Action::TogglePin => self.toggle_pin(),
+            Action::Pins => self.open_pins(),
         }
     }
 
@@ -1920,6 +1917,29 @@ impl App {
         self.over.open_search(Search::new(scope, where_));
     }
 
+    /// `P`, and the word in the header: what is pinned in this channel.
+    fn open_pins(&mut self) {
+        let Some(channel) = self.nav.channel else {
+            self.note("no channel open");
+            return;
+        };
+        let where_ = core_ext::scope_name(&self.core.state(), SearchScope::Channel(channel));
+        self.over.open_search(Search::pins(channel, where_));
+    }
+
+    /// `p`: pin the message under the cursor, or take its pin away.
+    ///
+    /// Asked about first. A pin is announced to the whole channel, and the key
+    /// sits between `o` and `[` on a keyboard.
+    fn toggle_pin(&mut self) {
+        let (Some(channel), Some(msg)) = (self.nav.channel, self.chat.selected()) else {
+            self.note("no message chosen");
+            return;
+        };
+        self.over
+            .ask(Confirm::pin(channel, msg.id, &msg.content, !msg.pinned));
+    }
+
     /// `enter` on a message with something worth looking at.
     fn open_viewer(&mut self) {
         let on = match self.chat.selected() {
@@ -1978,6 +1998,7 @@ impl App {
                     Choice::React => self.handle(Action::React),
                     Choice::Edit => self.handle(Action::Edit),
                     Choice::Delete => self.handle(Action::Delete),
+                    Choice::Pin | Choice::Unpin => self.handle(Action::TogglePin),
                     Choice::Yank => self.handle(Action::Yank),
                     Choice::Open => self.handle(Action::OpenExternal),
                     Choice::CopyLink => self.handle(Action::CopyMessageLink),
@@ -2198,6 +2219,17 @@ impl App {
                 self.core.send(Command::DeleteMessage { channel, message });
                 self.note("deleted");
             }
+            // Nothing is said here: the core says `pinned` when Discord has
+            // agreed, and why not when it has not.
+            Pending::SetPinned {
+                channel,
+                message,
+                pinned,
+            } => self.core.send(Command::SetPinned {
+                channel,
+                message,
+                pinned,
+            }),
         }
     }
 
@@ -2610,8 +2642,10 @@ impl App {
             return;
         };
         self.chat.select(id);
-        let mine = self.chat.selected().is_some_and(|m| self.is_mine(&m));
-        self.over.open_menu(Menu::new(id, mine));
+        let msg = self.chat.selected();
+        let mine = msg.as_ref().is_some_and(|m| self.is_mine(m));
+        let pinned = msg.as_ref().is_some_and(|m| m.pinned);
+        self.over.open_menu(Menu::for_message(id, mine, pinned));
     }
 
     fn status_hit(&self, regions: &Regions, x: u16, y: u16) -> Option<status::Hit> {
@@ -2842,7 +2876,7 @@ impl App {
             panels::Word::Forward => self.handle(Action::HistoryForward),
             panels::Word::Settings => self.over.open_settings(module),
             panels::Word::Search => self.handle(Action::Search),
-            panels::Word::Pins => self.handle(Action::TogglePin),
+            panels::Word::Pins => self.handle(Action::Pins),
             panels::Word::Attach => self.handle(Action::Attach),
             panels::Word::Emoji => self.handle(Action::EmojiPicker),
             panels::Word::Gif => self.handle(Action::GifPicker),
@@ -3492,6 +3526,25 @@ fn remote_session(env: impl Fn(&str) -> Option<String>) -> bool {
 }
 
 /// The first link in a message, from its text or from what is attached.
+/// Who said a message and when, for a list of messages from anywhere.
+fn said_by(
+    state: &crate::discord::state::State,
+    tz: &jiff::tz::TimeZone,
+    msg: &crate::discord::model::Message,
+) -> (String, String) {
+    let guild = state.channel(msg.channel_id).and_then(|c| c.guild_id);
+    (
+        state.display_name(guild, msg.author.id),
+        msg.timestamp
+            .map(|t| {
+                t.to_zoned(tz.clone())
+                    .strftime("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default(),
+    )
+}
+
 fn first_link(msg: &crate::discord::model::Message) -> Option<String> {
     for word in msg.content.split_whitespace() {
         let word = word.trim_matches(|c: char| "<>()[],.".contains(c));

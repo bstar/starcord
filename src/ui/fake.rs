@@ -1002,6 +1002,40 @@ fn answer(
                 sink.send(Event::Messages(channel, MessagesChange::Removed(message)));
             }
         }
+        // What the store holds, which is all a replay knows of a channel.
+        Command::LoadPins { id, channel } => {
+            let mut pinned: Vec<Arc<Message>> = {
+                let guard = state.read().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .messages(channel)
+                    .map(|store| store.iter().filter(|m| m.pinned).cloned().collect())
+                    .unwrap_or_default()
+            };
+            pinned.reverse();
+            sink.send(Event::Pins {
+                id,
+                channel,
+                result: Ok(pinned),
+            });
+        }
+        Command::SetPinned {
+            channel,
+            message,
+            pinned,
+        } => {
+            let changed = {
+                let mut guard = state.write().unwrap_or_else(|e| e.into_inner());
+                let payload = serde_json::json!({ "pinned": pinned });
+                let changed = guard.messages_mut(channel).update(message, &payload);
+                if changed {
+                    guard.touch();
+                }
+                changed
+            };
+            if changed {
+                sink.send(Event::Messages(channel, MessagesChange::Updated(message)));
+            }
+        }
         Command::MarkRead { channel, .. } => sink.send(Event::ReadState(channel)),
         Command::Logout => {
             sink.send(Event::Auth(AuthEvent::LoggedOut));

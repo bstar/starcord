@@ -73,6 +73,7 @@ _in the conversation_
 | `space`        | reveal, or a thread |
 | `u`            | go to the quoted |
 | `p`            | pin, unpin |
+| `P`            | what is pinned |
 | `m`            | mark read |
 | `ctrl+u`       | load older |
 | `ctrl+e`       | to the newest |

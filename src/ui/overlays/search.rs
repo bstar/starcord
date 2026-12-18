@@ -89,6 +89,9 @@ pub struct Search {
     asked: Option<RequestId>,
     note: Option<String>,
     commands: Vec<Command>,
+    /// Set when this is the list of what is pinned in a channel rather than a
+    /// search: there is nothing to type, and the list is asked for once.
+    pins: Option<ChannelId>,
 }
 
 impl Search {
@@ -107,7 +110,60 @@ impl Search {
             asked: None,
             note: None,
             commands: Vec::new(),
+            pins: None,
         }
+    }
+
+    /// What is pinned in a channel.
+    ///
+    /// The same list as a search, because it is the same thing to look at:
+    /// messages from anywhere in a channel's history, one line each, and
+    /// `enter` goes to the one the cursor is on. It asks once, as it opens,
+    /// and the answer stays here for the reason search results do.
+    pub fn pins(channel: ChannelId, where_: String) -> Self {
+        let mut this = Self::new(SearchScope::Channel(channel), where_);
+        let id = next_request();
+        this.asked = Some(id);
+        this.loading = true;
+        this.pins = Some(channel);
+        this.commands.push(Command::LoadPins { id, channel });
+        this
+    }
+
+    pub fn is_pins(&self) -> bool {
+        self.pins.is_some()
+    }
+
+    /// The pins that were asked for. Newest pin first, as Discord sends them.
+    pub fn pins_arrived(
+        &mut self,
+        id: RequestId,
+        result: Result<Vec<Arc<Message>>, String>,
+        name_of: impl Fn(&Message) -> (String, String),
+    ) -> bool {
+        if self.asked != Some(id) || self.pins.is_none() {
+            return false;
+        }
+        self.loading = false;
+        match result {
+            Ok(messages) => {
+                self.hits = messages.iter().map(|msg| hit_of(msg, &name_of)).collect();
+                self.total = self.hits.len() as u32;
+                self.offset = 0;
+                self.note = self
+                    .hits
+                    .is_empty()
+                    .then(|| "nothing is pinned here".into());
+            }
+            Err(reason) => {
+                self.hits.clear();
+                self.total = 0;
+                self.note = Some(reason);
+            }
+        }
+        self.cursor = 0;
+        self.scroll = 0;
+        true
     }
 
     pub fn selected(&self) -> Option<&Hit> {
@@ -181,6 +237,34 @@ impl Search {
 
     pub fn handle(&mut self, key: KeyEvent) -> Action {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if self.pins.is_some() {
+            // Nothing is typed here, so the letters are free to move.
+            if ctrl {
+                return match key.code {
+                    KeyCode::Char('c') => Action::Quit,
+                    _ => Action::Taken,
+                };
+            }
+            return match key.code {
+                KeyCode::Esc | KeyCode::Char('q') => Action::Close,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    self.step(-1);
+                    Action::Taken
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    self.step(1);
+                    Action::Taken
+                }
+                KeyCode::Enter => match self.selected() {
+                    Some(hit) => Action::Jump {
+                        channel: hit.channel,
+                        message: hit.message,
+                    },
+                    None => Action::Taken,
+                },
+                _ => Action::Taken,
+            };
+        }
         if ctrl {
             return match key.code {
                 KeyCode::Char('c') => Action::Quit,
@@ -239,6 +323,9 @@ impl Search {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if self.pins.is_some() {
+            return;
+        }
         self.query.paste(text);
     }
 
@@ -257,7 +344,7 @@ impl Search {
 
     /// Forward or back a page, within what the total says exists.
     pub fn page(&mut self, delta: i32) {
-        if self.ran.is_none() {
+        if self.ran.is_none() || self.pins.is_some() {
             return;
         }
         let next = self.offset as i64 + i64::from(delta) * i64::from(PAGE);
@@ -334,7 +421,10 @@ pub fn render(area: Rect, buf: &mut Buffer, theme: &Theme, search: &mut Search) 
     Clear.render(r, buf);
 
     let t = theme;
-    let counted = if search.total > 0 {
+    let pins = search.pins.is_some();
+    let counted = if pins {
+        String::new()
+    } else if search.total > 0 {
         format!(
             " {}\u{2013}{} of {} ",
             search.offset + 1,
@@ -350,8 +440,9 @@ pub fn render(area: Rect, buf: &mut Buffer, theme: &Theme, search: &mut Search) 
         .border_style(Style::default().fg(rgb(t.border_focused)))
         .title(Span::styled(
             format!(
-                "{}search {} ",
+                "{}{} {} ",
                 starcore::chrome::frame::TITLE_LEAD,
+                if pins { "pinned in" } else { "search" },
                 search.where_
             ),
             Style::default()
@@ -360,7 +451,11 @@ pub fn render(area: Rect, buf: &mut Buffer, theme: &Theme, search: &mut Search) 
         ))
         .title_bottom(
             Line::from(Span::styled(
-                format!("{counted}\u{b7} enter go \u{b7} ctrl+n page \u{b7} esc close "),
+                if pins {
+                    " enter go \u{b7} esc close ".to_string()
+                } else {
+                    format!("{counted}\u{b7} enter go \u{b7} ctrl+n page \u{b7} esc close ")
+                },
                 Style::default().fg(rgb(t.dim)),
             ))
             .right_aligned(),
@@ -372,29 +467,48 @@ pub fn render(area: Rect, buf: &mut Buffer, theme: &Theme, search: &mut Search) 
         return;
     }
 
-    buf.set_string(
-        inner.x,
-        inner.y,
-        "\u{203a} ",
-        Style::default().fg(rgb(t.accent)),
-    );
-    search.query.render(
-        Rect {
-            x: inner.x + 2,
-            y: inner.y,
-            width: inner.width.saturating_sub(2),
-            height: 1,
-        },
-        buf,
-        Style::default().fg(rgb(t.fg)),
-    );
+    if pins {
+        // Where the query would be: how many there are. Fifty is all a
+        // channel may hold, so there is never a second page to say so about.
+        let count = match search.hits.len() {
+            _ if search.loading => String::new(),
+            0 => String::new(),
+            1 => "one message".to_string(),
+            n => format!("{n} messages"),
+        };
+        buf.set_string(
+            inner.x,
+            inner.y,
+            fit(&count, inner.width),
+            Style::default().fg(rgb(t.dim)),
+        );
+    } else {
+        buf.set_string(
+            inner.x,
+            inner.y,
+            "\u{203a} ",
+            Style::default().fg(rgb(t.accent)),
+        );
+        search.query.render(
+            Rect {
+                x: inner.x + 2,
+                y: inner.y,
+                width: inner.width.saturating_sub(2),
+                height: 1,
+            },
+            buf,
+            Style::default().fg(rgb(t.fg)),
+        );
+    }
 
     let list = list_rect(r);
     if list.height == 0 {
         return;
     }
     if search.hits.is_empty() {
-        let text = if search.loading {
+        let text = if search.loading && pins {
+            "\u{2026} asking".to_string()
+        } else if search.loading {
             "\u{2026} searching".to_string()
         } else if let Some(note) = &search.note {
             note.clone()
@@ -513,6 +627,85 @@ mod tests {
                 channel: ChannelId(11),
                 message: MessageId(102)
             }
+        );
+    }
+
+    /// The pins are asked for once, as the list opens; nothing is typed, so
+    /// the letters move, and return goes to the one under the cursor.
+    #[test]
+    fn the_pins_are_asked_for_once_and_return_goes_to_one() {
+        let mut s = Search::pins(ChannelId(11), "#general".into());
+        assert!(s.is_pins() && s.loading);
+        let commands = s.take_commands();
+        let id = match commands.as_slice() {
+            [Command::LoadPins { id, channel }] if *channel == ChannelId(11) => *id,
+            other => panic!("{other:?}"),
+        };
+
+        // An answer to something else is not this list's.
+        assert!(!s.pins_arrived(RequestId(1), Ok(vec![message(9, "no")]), names));
+        assert!(s.loading);
+
+        assert!(s.pins_arrived(
+            id,
+            Ok(vec![message(102, "the rules"), message(101, "the map")]),
+            names
+        ));
+        assert_eq!(s.hits.len(), 2);
+
+        // Letters are keys here, and none of them asks the core anything.
+        for c in ['x', 'n', 'j'] {
+            s.handle(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        s.handle(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL));
+        s.paste("pasted");
+        assert!(s.take_commands().is_empty());
+        assert_eq!(s.query.text(), "");
+        assert_eq!(
+            s.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::Jump {
+                channel: ChannelId(11),
+                message: MessageId(101)
+            }
+        );
+        assert_eq!(
+            s.handle(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)),
+            Action::Close
+        );
+    }
+
+    /// An empty channel and a refusal each say which they are.
+    #[test]
+    fn a_channel_with_no_pins_and_one_that_refused_say_so() {
+        let t = theme("terminal");
+        let area = Rect::new(0, 0, 70, 16);
+        let text = |s: &mut Search| {
+            let mut buf = Buffer::empty(area);
+            render(area, &mut buf, &t, s);
+            (0..area.height)
+                .map(|y| {
+                    (0..area.width)
+                        .map(|x| buf[(x, y)].symbol().to_string())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let mut s = Search::pins(ChannelId(11), "#general".into());
+        let id = match s.take_commands().as_slice() {
+            [Command::LoadPins { id, .. }] => *id,
+            other => panic!("{other:?}"),
+        };
+        assert!(text(&mut s).contains("pinned in #general"));
+        s.pins_arrived(id, Ok(Vec::new()), names);
+        assert!(text(&mut s).contains("nothing is pinned here"));
+        s.pins_arrived(id, Err("no access".into()), names);
+        assert!(text(&mut s).contains("no access"));
+        s.pins_arrived(id, Ok(vec![message(1, "the rules")]), names);
+        let drawn = text(&mut s);
+        assert!(
+            drawn.contains("one message") && drawn.contains("the rules"),
+            "{drawn}"
         );
     }
 

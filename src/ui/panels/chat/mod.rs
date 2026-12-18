@@ -803,6 +803,7 @@ impl ChatState {
                     let key = Key {
                         message: msg.id,
                         edited: msg.edited_timestamp.map(|t| t.as_second()).unwrap_or(0),
+                        pinned: msg.pinned,
                         width,
                         theme: theme_hash,
                         reactions: hash_of(

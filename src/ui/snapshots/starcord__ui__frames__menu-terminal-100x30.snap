@@ -11,12 +11,12 @@ expression: "render(&mut app, 100, 30)"
 ║ # general (2)                                                                                    ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
 ╔═ CONVERSATION — #general · First Guild ══════════════════════════════════════════════════════════╗
-║                                                                           search  pins  settings ║
-║   Jordan  09:15       ╔═ MESSAGE ════════════════════════════════════════╗                       ║
-║   https://example.inva║what can be done                                  ║                       ║
-║   ▌ Example           ║ reply  r                                         ║                       ║
-║   ▌ A page title      ║ reply, no ping  R                                ║                       ║
-║   ▌ Two sentences of d║ react  +                                         ║there so               ║
+║                       ╔═ MESSAGE ════════════════════════════════════════╗search  pins  settings ║
+║   Jordan  09:15       ║what can be done                                  ║                       ║
+║   https://example.inva║ reply  r                                         ║                       ║
+║   ▌ Example           ║ reply, no ping  R                                ║                       ║
+║   ▌ A page title      ║ react  +                                         ║                       ║
+║   ▌ Two sentences of d║ pin  p                                           ║there so               ║
 ║   ▌ the wrapping has s║ copy the text  y                                 ║                       ║
 ║   Alex  09:20         ║ open elsewhere  o                                ║                       ║
 ║   https://tenor.invali║ copy a link  ctrl+y                              ║                       ║

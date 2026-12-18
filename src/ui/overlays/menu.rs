@@ -31,6 +31,8 @@ pub enum Choice {
     React,
     Edit,
     Delete,
+    Pin,
+    Unpin,
     Yank,
     Open,
     CopyLink,
@@ -44,6 +46,8 @@ impl Choice {
             Choice::React => "react  +",
             Choice::Edit => "edit  e",
             Choice::Delete => "delete  d",
+            Choice::Pin => "pin  p",
+            Choice::Unpin => "unpin  p",
             Choice::Yank => "copy the text  y",
             Choice::Open => "open elsewhere  o",
             Choice::CopyLink => "copy a link  ctrl+y",
@@ -64,11 +68,19 @@ impl Menu {
     /// A menu for one message. `mine` decides whether editing and deleting are
     /// offered at all.
     pub fn new(message: MessageId, mine: bool) -> Self {
+        Self::for_message(message, mine, false)
+    }
+
+    /// The same, knowing whether the message is pinned: the row offered is
+    /// the one that would change something. Whether this account *may* pin
+    /// here is Discord's to say, and it says so when asked.
+    pub fn for_message(message: MessageId, mine: bool, pinned: bool) -> Self {
         let mut choices = vec![Choice::Reply, Choice::ReplyNoPing, Choice::React];
         if mine {
             choices.push(Choice::Edit);
             choices.push(Choice::Delete);
         }
+        choices.push(if pinned { Choice::Unpin } else { Choice::Pin });
         choices.extend([Choice::Yank, Choice::Open, Choice::CopyLink]);
         Self {
             message,
@@ -181,6 +193,18 @@ mod tests {
         assert!(!theirs.choices().contains(&Choice::Edit));
         assert!(!theirs.choices().contains(&Choice::Delete));
         assert!(theirs.choices().contains(&Choice::Reply));
+    }
+
+    /// One pin row, and it is the one that would change something.
+    #[test]
+    fn the_pin_row_is_whichever_would_change_something() {
+        let plain = Menu::for_message(MessageId(1), false, false);
+        assert!(plain.choices().contains(&Choice::Pin));
+        assert!(!plain.choices().contains(&Choice::Unpin));
+
+        let pinned = Menu::for_message(MessageId(1), false, true);
+        assert!(pinned.choices().contains(&Choice::Unpin));
+        assert!(!pinned.choices().contains(&Choice::Pin));
     }
 
     #[test]
