@@ -57,7 +57,7 @@ const RAIL: u16 = 64;
 const SIDE: u16 = 240;
 const MEMBERS: u16 = 224;
 const HEAD: u16 = 48;
-const STATUS: u16 = 28;
+const STATUS: u16 = 40;
 const FOOT: u16 = 56;
 const RAIL_ROW: u16 = 56;
 const CHANNEL_ROW: u16 = 32;
@@ -1162,9 +1162,9 @@ impl Native {
             let mut pen = Pen::new(geo.status.width, geo.status.height, &tones.window);
             let map = flow::flow(
                 &mut pen.s,
-                (16, 4),
+                (16, (STATUS - ROW) / 2),
                 geo.width - 32,
-                (16, geo.status.y + 4),
+                (16, geo.status.y + (STATUS - ROW) / 2),
                 &buffer,
                 regions.status,
                 &flow::Opts {
