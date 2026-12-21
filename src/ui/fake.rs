@@ -211,7 +211,9 @@ impl Media {
     /// and the file name is the only part of one worth matching on.
     pub fn name(key: &MediaKey) -> String {
         match key {
-            MediaKey::Avatar { hash, .. } | MediaKey::GuildIcon { hash, .. } => hash.clone(),
+            MediaKey::ChannelIcon { hash, .. }
+            | MediaKey::Avatar { hash, .. }
+            | MediaKey::GuildIcon { hash, .. } => hash.clone(),
             MediaKey::Emoji { id, .. } => format!("emoji/{id}"),
             MediaKey::Sticker { id } => format!("sticker/{id}"),
             MediaKey::Attachment { url, .. }

@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use url::Url;
 
-use crate::discord::snowflake::{EmojiId, GuildId, MessageId, UserId};
+use crate::discord::snowflake::{ChannelId, EmojiId, GuildId, MessageId, UserId};
 
 /// Where Discord serves pictures from.
 pub const CDN_BASE: &str = "https://cdn.discordapp.com";
@@ -46,6 +46,11 @@ pub enum MediaKey {
         user: UserId,
         /// The hash from the user object. A leading `a_` means it is animated,
         /// which is also what decides the extension.
+        hash: String,
+        size: u16,
+    },
+    ChannelIcon {
+        channel: ChannelId,
         hash: String,
         size: u16,
     },
@@ -106,6 +111,15 @@ impl MediaKey {
                 extension(hash),
                 clamp_size(*size)
             ),
+            MediaKey::ChannelIcon {
+                channel,
+                hash,
+                size,
+            } => format!(
+                "{CDN_BASE}/channel-icons/{channel}/{hash}.{}?size={}",
+                extension(hash),
+                clamp_size(*size)
+            ),
             MediaKey::GuildIcon { guild, hash, size } => format!(
                 "{CDN_BASE}/icons/{guild}/{hash}.{}?size={}",
                 extension(hash),
@@ -133,6 +147,7 @@ impl MediaKey {
     pub fn kind(&self) -> MediaKind {
         match self {
             MediaKey::Avatar { .. }
+            | MediaKey::ChannelIcon { .. }
             | MediaKey::GuildIcon { .. }
             | MediaKey::Emoji { .. }
             | MediaKey::Sticker { .. } => MediaKind::Small,
@@ -155,6 +170,7 @@ impl MediaKey {
     pub fn describe(&self) -> String {
         match self {
             MediaKey::Avatar { user, .. } => format!("avatar of {user}"),
+            MediaKey::ChannelIcon { channel, .. } => format!("icon of channel {channel}"),
             MediaKey::GuildIcon { guild, .. } => format!("icon of {guild}"),
             MediaKey::Emoji { id, .. } => format!("emoji {id}"),
             MediaKey::Sticker { id } => format!("sticker {id}"),
@@ -426,6 +442,14 @@ mod tests {
                     size: 256,
                 },
                 "https://cdn.discordapp.com/icons/2/abc.png?size=256",
+            ),
+            (
+                MediaKey::ChannelIcon {
+                    channel: ChannelId(7),
+                    hash: "art".into(),
+                    size: 64,
+                },
+                "https://cdn.discordapp.com/channel-icons/7/art.png?size=64",
             ),
             (
                 MediaKey::Emoji {

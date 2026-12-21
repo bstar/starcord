@@ -1,5 +1,6 @@
 //! Thread First uses physical pixels throughout. The scene lattice only
 //! addresses image assets. Text and hit rectangles share the same coordinates.
+mod art;
 mod subscriptions;
 use super::*;
 use crate::discord::snowflake::{ChannelId, MessageId};
@@ -366,6 +367,18 @@ impl Native {
             p.centred(r, d.strip.label(id), LILAC, 13, true);
             places.retain(|place| !place.rect.intersects(Rect::new(x, y, 144, 32)));
         }
+        // Keep the chrome visible even when a long thread contains many authors.
+        places.sort_by_key(|place| {
+            if place.rect.y < 128 {
+                0
+            } else if place.rect.y >= d.list_y {
+                1
+            } else if place.rect.width > 32 {
+                2
+            } else {
+                3
+            }
+        });
         app.chat
             .anim
             .set_visible(places.iter().map(|place| place.key.clone()).collect());
@@ -540,6 +553,7 @@ impl Dock {
                 if let channels::Row::Channel {
                     id,
                     name,
+                    kind,
                     mentions,
                     unread,
                     muted,
@@ -547,7 +561,7 @@ impl Dock {
                 } = row
                 {
                     add(
-                        &format!("#{name}"),
+                        &format!("{}{name}", channels::sigil(*kind)),
                         Target::Channel(*id),
                         (*mentions).max((*unread && !muted) as u32),
                     );
@@ -606,18 +620,13 @@ impl Dock {
             avatar(p, &name, ry + 6, 24);
             if app.pictures() {
                 let key = match t {
-                    Target::Channel(id) => state
-                        .channel(id)
-                        .filter(|c| c.guild_id.is_none())
-                        .and_then(|c| c.recipient_ids().first().copied())
-                        .and_then(|id| state.user(id))
-                        .and_then(|u| {
-                            Some(MediaKey::Avatar {
-                                user: u.id,
-                                hash: u.avatar.clone()?,
-                                size: 64,
-                            })
-                        }),
+                    Target::Channel(id) => art::channel(&state, id),
+                    Target::Friend(i) => match app.view.messages.get(i) {
+                        Some(dms::Row::Friend { id, .. }) => {
+                            state.user(*id).as_deref().and_then(art::user)
+                        }
+                        _ => None,
+                    },
                     Target::Guild(i) => app.view.guilds.get(i).and_then(|g| {
                         Some(MediaKey::GuildIcon {
                             guild: g.id?,
@@ -627,19 +636,7 @@ impl Dock {
                     }),
                     _ => None,
                 };
-                if let Some(key) = key {
-                    app.chat.media.want_pixels(&key, (24, 24));
-                    let rect = Rect::new(20, ry + 14, 24, 24);
-                    places.push(Placement {
-                        rect,
-                        clip: rect,
-                        clipped: false,
-                        key,
-                        shape: Shape::Picture,
-                        alt: name.clone(),
-                        room: None,
-                    });
-                }
+                art::place(&mut app.chat.media, places, key, R::new(12, ry + 6, 24, 24));
             }
             let nw = if w < 340 {
                 w - 122
@@ -833,12 +830,22 @@ impl Dock {
             .channel
             .map(|id| state.recent(id, 1000))
             .unwrap_or_default();
+        let channel = self.channel.and_then(|id| state.channel(id));
+        let group = channel
+            .as_ref()
+            .is_some_and(|c| c.kind != crate::discord::model::ChannelKind::Dm);
         let title = self
             .channel
             .and_then(|id| state.channel(id))
             .map(|c| {
                 c.name()
-                    .map(|s| format!("#{s}"))
+                    .map(|s| {
+                        if c.guild_id.is_some() {
+                            format!("{}{s}", channels::sigil(c.kind))
+                        } else {
+                            s.into()
+                        }
+                    })
                     .unwrap_or_else(|| state.dm_title(c.id))
             })
             .unwrap_or_else(|| "Choose a conversation".into());
@@ -1056,11 +1063,21 @@ impl Dock {
                     );
                 }
             }
-            if first && !mine && m.guild_id.is_some() {
+            if first && !mine && group {
                 bottom -= 18;
                 if bottom >= upper && bottom + 18 <= i32::from(end) {
+                    let slot = R::new(22, bottom as u16 + 1, 16, 16);
+                    p.fill(slot, SEL, 0);
+                    p.centred(slot, &initials(m.author.display_name()), LILAC, 9, true);
+                    if app.pictures() {
+                        let key = state
+                            .user(m.author.id)
+                            .as_deref()
+                            .map_or_else(|| art::user(&m.author), art::user);
+                        art::place(&mut app.chat.media, places, key, slot);
+                    }
                     p.text(
-                        R::new(24, bottom as u16, w - 48, 18),
+                        R::new(44, bottom as u16, w - 68, 18),
                         m.author.display_name(),
                         DIM,
                         11,
@@ -1103,6 +1120,14 @@ impl Dock {
         }
         p.fill(R::new(0, 32 + band, w, 56), PANEL, 0);
         avatar(p, &title, 44 + band, 32);
+        if app.pictures() {
+            art::place(
+                &mut app.chat.media,
+                places,
+                self.channel.and_then(|id| art::channel(&state, id)),
+                R::new(12, 44 + band, 32, 32),
+            );
+        }
         p.text(R::new(54, 49 + band, w - 140, 22), &title, INK, 15, true);
         self.hits
             .push((R::new(0, 32 + band, w - 80, 56), Target::Servers));
@@ -1111,7 +1136,20 @@ impl Dock {
             self.hits.push((R::new(x, 32 + band, 40, 56), t));
         }
         p.fill(R::new(0, 87 + band, w, 1), LINE, 0);
+        let start = self.hits.len();
         self.strip.draw(p, w, self.channel, &mut self.hits);
+        if app.pictures() {
+            for (rect, t) in &self.hits[start..] {
+                if let Target::Channel(id) = t {
+                    art::place(
+                        &mut app.chat.media,
+                        places,
+                        art::channel(&state, *id),
+                        R::new(rect.x + 4, 38, 16, 16),
+                    );
+                }
+            }
+        }
         bar(p, w, 0, 108, w - 84);
         for (i, ch) in "STAR/CORD".chars().enumerate() {
             p.text(
