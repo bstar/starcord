@@ -1,5 +1,6 @@
 //! Thread First uses physical pixels throughout. The scene lattice only
 //! addresses image assets. Text and hit rectangles share the same coordinates.
+mod subscriptions;
 use super::*;
 use crate::discord::snowflake::{ChannelId, MessageId};
 use crate::ui::app::{App, ExternalKind, Kind};
@@ -39,6 +40,8 @@ enum Target {
 }
 #[derive(Default)]
 pub(in crate::ui::app::native) struct Dock {
+    strip: subscriptions::Strip,
+    menu: Option<(u16, u16, ChannelId)>,
     folded: bool,
     servers: bool,
     searching: bool,
@@ -130,6 +133,12 @@ impl Dock {
         }
     }
     fn key(&mut self, app: &mut App, k: K, m: M) -> bool {
+        if let Some((_, _, id)) = self.menu.take() {
+            if k == K::Enter {
+                self.strip.toggle(id, app);
+            }
+            return true;
+        }
         if m == M::ALT {
             match k {
                 K::Char('l') => self.activate(app, Target::Fold),
@@ -241,6 +250,11 @@ impl Native {
                     return true;
                 }
                 let (x, y) = (x as u16, y as u16);
+                if (40..68).contains(&y) && d.strip.height() > 0 && action.starts_with("scroll_") {
+                    d.strip
+                        .scroll(matches!(action.as_str(), "scroll_up" | "scroll_left"));
+                    return true;
+                }
                 if action == "scroll_up" || action == "scroll_down" {
                     let up = action == "scroll_up";
                     if y >= d.list_y {
@@ -265,6 +279,12 @@ impl Native {
                     }
                 } else if action == "down" {
                     app.set_terminal_focus(true);
+                    if let Some((mx, my, id)) = d.menu.take() {
+                        if *button == 0 && R::new(mx, my, 144, 32).contains(x, y) {
+                            d.strip.toggle(id, app);
+                        }
+                        return true;
+                    }
                     if let Some((_, t)) =
                         d.hits.iter().rev().find(|(r, _)| r.contains(x, y)).cloned()
                     {
@@ -277,6 +297,19 @@ impl Native {
                                 }
                             }
                             d.activate(app, t)
+                        } else if let (1, Target::Channel(id)) = (*button, &t) {
+                            if app
+                                .core
+                                .state()
+                                .channel(*id)
+                                .is_some_and(|c| c.guild_id.is_some())
+                            {
+                                d.menu = Some((
+                                    x.min(v.width as u16 - 152).max(8),
+                                    y.min(v.height as u16 - 32).max(8),
+                                    *id,
+                                ));
+                            }
                         } else if *button == 1 && matches!(t, Target::Message(_)) {
                             d.activate(app, t);
                             app.open_menu(u16::MAX, u16::MAX);
@@ -321,10 +354,18 @@ impl Native {
         let compose = list - 72;
         let mut places = vec![];
         app.chat.media.begin_frame();
+        d.strip.refresh(app);
         d.thread(app, &mut p, w, compose, &mut places);
         d.composer(app, &mut p, w, compose);
         d.list(app, &mut p, w, list, footer - 8, &mut places);
         d.footer(app, &mut p, w, footer - 8);
+        if let Some((x, y, id)) = d.menu {
+            let r = R::new(x - 8, y - 8, 144, 32);
+            p.fill(r, SEL, 0);
+            p.ring(r, LINE, 0);
+            p.centred(r, d.strip.label(id), LILAC, 13, true);
+            places.retain(|place| !place.rect.intersects(Rect::new(x, y, 144, 32)));
+        }
         app.chat
             .anim
             .set_visible(places.iter().map(|place| place.key.clone()).collect());
@@ -808,6 +849,8 @@ impl Dock {
             .find(|g| g.id == app.nav.guild)
             .map(|g| g.name.as_str())
             .unwrap_or("Servers");
+        let band = self.strip.height();
+        let upper = i32::from(88 + band);
         let mut bottom = i32::from(end) - 10 + self.scroll;
         let max = ((f32::from(w - 44) * 0.66).clamp(120., 400.)) as u16;
         if let Some(store) = self.channel.and_then(|id| state.messages(id)) {
@@ -871,7 +914,7 @@ impl Dock {
                     (max.min(240), 36)
                 };
                 bottom -= i32::from(ah);
-                if bottom >= 88 && bottom + i32::from(ah) <= i32::from(end) {
+                if bottom >= upper && bottom + i32::from(ah) <= i32::from(end) {
                     let x = if mine { w - 22 - aw } else { 22 };
                     let r = R::new(x, bottom as u16, aw, ah);
                     p.fill(r, "#2c3034", 14);
@@ -931,14 +974,14 @@ impl Dock {
                 let bh = lines.len() as i32 * 19 + 14;
                 bottom -= bh;
                 if self.reveal == Some(m.id) {
-                    if bottom < 88 {
-                        shift = 88 - bottom;
+                    if bottom < upper {
+                        shift = upper - bottom;
                     } else if bottom + bh > i32::from(end) {
                         shift = i32::from(end) - bottom - bh;
                     }
                 }
                 let x = if mine { w.saturating_sub(22 + bw) } else { 22 };
-                let top = bottom.max(88);
+                let top = bottom.max(upper);
                 let base = (bottom + bh).min(i32::from(end));
                 if top < base && p.s.nodes.len() < 2600 {
                     let r = R::new(x, top as u16, bw, (base - top) as u16);
@@ -955,7 +998,7 @@ impl Dock {
                     }
                     for (j, line) in lines.iter().enumerate() {
                         let y = bottom + 7 + 19 * j as i32;
-                        if y >= 88 && y + 19 <= base {
+                        if y >= upper && y + 19 <= base {
                             p.text(
                                 R::new(x + 12, y as u16, bw - 20, 19),
                                 line,
@@ -966,7 +1009,7 @@ impl Dock {
                         }
                     }
                     self.hits.push((r, Target::Message(m.id)));
-                    if let Some(reaction) = m.reactions.first().filter(|_| bottom >= 102) {
+                    if let Some(reaction) = m.reactions.first().filter(|_| bottom >= upper + 14) {
                         let badge = R::new(
                             if mine { x - 10 } else { x + bw - 12 },
                             bottom as u16 - 12,
@@ -997,7 +1040,7 @@ impl Dock {
             }
             if let Some(reply) = &m.referenced_message {
                 bottom -= 24;
-                if bottom >= 88 && bottom + 24 <= i32::from(end) {
+                if bottom >= upper && bottom + 24 <= i32::from(end) {
                     let r = R::new(if mine { w - 22 - max } else { 22 }, bottom as u16, max, 22);
                     p.ring(r, LINE, 0);
                     p.text(
@@ -1015,7 +1058,7 @@ impl Dock {
             }
             if first && !mine && m.guild_id.is_some() {
                 bottom -= 18;
-                if bottom >= 88 && bottom + 18 <= i32::from(end) {
+                if bottom >= upper && bottom + 18 <= i32::from(end) {
                     p.text(
                         R::new(24, bottom as u16, w - 48, 18),
                         m.author.display_name(),
@@ -1031,7 +1074,7 @@ impl Dock {
                     .is_some_and(|(a, b)| a.as_second() - b.as_second() > 3600)
             {
                 bottom -= 32;
-                if bottom >= 88 && bottom + 18 <= i32::from(end) {
+                if bottom >= upper && bottom + 18 <= i32::from(end) {
                     p.centred(
                         R::new(0, bottom as u16, w, 18),
                         &chat::when(m, &app.tz),
@@ -1042,7 +1085,7 @@ impl Dock {
                 }
             }
         }
-        self.limit = (88 - bottom + self.scroll).max(0);
+        self.limit = (upper - bottom + self.scroll).max(0);
         self.scroll = (self.scroll + shift).clamp(0, self.limit);
         self.reveal = None;
         if messages.is_empty() && end > 144 {
@@ -1058,15 +1101,17 @@ impl Dock {
                 false,
             );
         }
-        p.fill(R::new(0, 32, w, 56), PANEL, 0);
-        avatar(p, &title, 44, 32);
-        p.text(R::new(54, 49, w - 140, 22), &title, INK, 15, true);
-        self.hits.push((R::new(0, 32, w - 80, 56), Target::Servers));
+        p.fill(R::new(0, 32 + band, w, 56), PANEL, 0);
+        avatar(p, &title, 44 + band, 32);
+        p.text(R::new(54, 49 + band, w - 140, 22), &title, INK, 15, true);
+        self.hits
+            .push((R::new(0, 32 + band, w - 80, 56), Target::Servers));
         for (x, label, t) in [(w - 80, "↑", Target::Up), (w - 40, "↓", Target::Down)] {
-            p.centred(R::new(x, 49, 40, 22), label, LILAC, 16, true);
-            self.hits.push((R::new(x, 32, 40, 56), t));
+            p.centred(R::new(x, 49 + band, 40, 22), label, LILAC, 16, true);
+            self.hits.push((R::new(x, 32 + band, 40, 56), t));
         }
-        p.fill(R::new(0, 87, w, 1), LINE, 0);
+        p.fill(R::new(0, 87 + band, w, 1), LINE, 0);
+        self.strip.draw(p, w, self.channel, &mut self.hits);
         bar(p, w, 0, 108, w - 84);
         for (i, ch) in "STAR/CORD".chars().enumerate() {
             p.text(
