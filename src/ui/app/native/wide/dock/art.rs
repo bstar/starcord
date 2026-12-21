@@ -23,12 +23,13 @@ pub(super) fn channel(state: &State, id: ChannelId) -> Option<MediaKey> {
         });
     }
     if c.kind == ChannelKind::Dm {
-        let other = c.recipient_ids().first().copied()?;
+        let me = state.me().map(|u| u.id);
+        let other = c.recipient_ids().into_iter().find(|id| Some(*id) != me)?;
         return state
             .user(other)
             .as_deref()
             .and_then(user)
-            .or_else(|| c.recipients.first().and_then(user));
+            .or_else(|| c.recipients.iter().find(|u| u.id == other).and_then(user));
     }
     let guild = c.guild_id?;
     Some(MediaKey::GuildIcon {

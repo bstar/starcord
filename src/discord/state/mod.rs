@@ -488,7 +488,14 @@ impl State {
             if let Some(presence) = &member.presence {
                 self.presences.insert(member.user.id, presence.status);
             }
-            self.users.insert(member.user.id, Arc::new(member.user));
+            // Lazy member rows can omit the avatar supplied in READY.
+            // Full USER_UPDATE objects still replace the entire user, including
+            // an explicit removal of the avatar.
+            let mut user = member.user;
+            if user.avatar.is_none() {
+                user.avatar = self.users.get(&user.id).and_then(|old| old.avatar.clone());
+            }
+            self.upsert_user(user);
         }
 
         self.member_lists.entry(guild).or_default().apply(update)
@@ -734,6 +741,20 @@ mod tests {
         assert!(state.channel(ChannelId(102)).is_none());
         assert!(state.channel(ChannelId(202)).is_some());
         assert_eq!(state.guilds_ordered().len(), 1);
+    }
+
+    #[test]
+    fn partial_member_rows_keep_known_avatar_until_a_full_user_update() {
+        let mut state = State::new();
+        state.upsert_user(serde_json::from_str(r#"{"id":"2","avatar":"initial"}"#).unwrap());
+        let update=serde_json::from_str(r#"{"guild_id":"3","ops":[{"op":"SYNC","range":[0,0],"items":[{"member":{"user":{"id":"2","username":"Alex"}}}]}]}"#).unwrap();
+        state.apply_member_list(update);
+        assert_eq!(
+            state.user(UserId(2)).unwrap().avatar.as_deref(),
+            Some("initial")
+        );
+        state.upsert_user(serde_json::from_str(r#"{"id":"2","avatar":null}"#).unwrap());
+        assert!(state.user(UserId(2)).unwrap().avatar.is_none());
     }
 
     #[test]
