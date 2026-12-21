@@ -1043,6 +1043,61 @@ mod tests {
     }
 
     #[test]
+    fn dock_channel_context_persists_private_bookmarks_and_switches_channels() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (native, _idle) = loaded();
+        let mut n = native.with_dock(true);
+        n.app.session_path = Some(dir.path().join("session.toml"));
+        let v = sized(729, 2124);
+        n.scene(v);
+        let id = n
+            .app
+            .view
+            .channels
+            .iter()
+            .find_map(|r| r.channel_id())
+            .unwrap();
+        let path = dir.path().join(format!(
+            "subscriptions-{}.json",
+            n.app.core.state().me().unwrap().id.0
+        ));
+        let context = |n: &mut Native, x, y| {
+            n.input(Input::Pointer {
+                action: "down".into(),
+                button: 1,
+                x: 0,
+                y: 0,
+                pixel: Some([x, y]),
+                modifiers: 0,
+            });
+            n.scene(v);
+            press(n, x + 10, y + 10);
+            n.scene(v);
+        };
+        context(&mut n, 90, 1912);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            serde_json::from_slice::<Vec<ChannelId>>(&std::fs::read(&path).unwrap()).unwrap(),
+            vec![id]
+        );
+        n = n.with_dock(true);
+        n.scene(v);
+        press(&mut n, 40, 50);
+        assert_eq!(n.app.nav.channel, Some(id));
+        n.tick();
+        n.scene(v);
+        context(&mut n, 40, 50);
+        assert_eq!(
+            serde_json::from_slice::<Vec<ChannelId>>(&std::fs::read(&path).unwrap()).unwrap(),
+            Vec::<ChannelId>::new()
+        );
+    }
+
+    #[test]
     fn dock_uses_native_surfaces_at_both_widths_and_closes_on_detach() {
         for (width, height) in [(320, 640), (729, 2124), (1280, 800)] {
             let (native, mut idle) = loaded();
