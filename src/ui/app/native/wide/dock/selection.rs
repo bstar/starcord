@@ -32,6 +32,7 @@ pub(super) struct Selection {
     span: Option<Span>,
     drag: Option<(u16, u16)>,
     moved: bool,
+    pub(super) link: Option<(MessageId, String)>,
     popup: Option<(R, Source)>,
     pub(super) clipboard: Option<String>,
 }
@@ -154,7 +155,7 @@ impl Selection {
                             .unwrap_or(text.len() - at);
                     let word = text[start..end].trim_matches(['<', '>', ',', '.']);
                     if word.starts_with("https://") || word.starts_with("http://") {
-                        app.open_elsewhere(word.into(), ExternalKind::Link);
+                        self.link = Some((id, word.into()));
                     }
                 }
             }

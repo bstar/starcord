@@ -1,0 +1,388 @@
+//! One mpv session owns audio, timing and the optional window. Only requested,
+//! downscaled frames cross the private pipes into CORE's native image layer.
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::json;
+use std::{
+    io::{self, BufRead, BufReader, Read, Write},
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver},
+    time::{Duration, Instant},
+};
+
+pub(super) fn tiktok(link: &str) -> bool {
+    url::Url::parse(link).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.domain()
+                .is_some_and(|d| d == "tiktok.com" || d.ends_with(".tiktok.com"))
+    })
+}
+
+fn frame(mut input: impl Read) -> io::Result<String> {
+    let mut png = vec![0; 8];
+    input.read_exact(&mut png)?;
+    if png != b"\x89PNG\r\n\x1a\n" {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    loop {
+        let mut header = [0; 8];
+        input.read_exact(&mut header)?;
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        if len > 512_000 || png.len() + len + 12 > 512_000 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        png.extend(header);
+        let offset = png.len();
+        png.resize(offset + len + 4, 0);
+        input.read_exact(&mut png[offset..])?;
+        if &header[4..] == b"IEND" {
+            return Ok(STANDARD.encode(png));
+        }
+    }
+}
+
+enum Event {
+    Ready,
+    Frame(String),
+    Failed,
+}
+struct Player {
+    child: Child,
+    ipc: UnixStream,
+    events: Receiver<Event>,
+    ready: bool,
+    pending: bool,
+    last: Instant,
+    paused: bool,
+    large: bool,
+    png: Option<String>,
+}
+impl Drop for Player {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+impl Player {
+    fn start(source: &str, large: bool) -> io::Result<Self> {
+        let (ipc, client) = UnixStream::pair()?;
+        ipc.set_write_timeout(Some(Duration::from_millis(5)))?;
+        let reader = ipc.try_clone()?;
+        let mut child = Command::new("mpv")
+            .args([
+                "--no-config",
+                "--load-scripts=no",
+                "--really-quiet",
+                "--idle=once",
+                "--input-ipc-client=fd://0",
+                "--no-terminal",
+                "--no-resume-playback",
+                "--no-save-position-on-quit",
+                "--no-audio-display",
+                "--no-sub-auto",
+                "--audio-file-auto=no",
+                "--network-timeout=15",
+                "--title=STAR/CORD",
+                "--autofit=80%x80%",
+                "--screenshot-format=png",
+                "--screenshot-png-compression=1",
+                "--ytdl-raw-options=ignore-config=,no-playlist=",
+                "--vo=null",
+            ])
+            .stdin(Stdio::from(OwnedFd::from(client)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut output = child.stdout.take().unwrap();
+        let (tx, events) = mpsc::sync_channel(4);
+        let mut player = Self {
+            child,
+            ipc,
+            events,
+            ready: false,
+            pending: false,
+            last: Instant::now(),
+            paused: false,
+            large,
+            png: None,
+        };
+        let frames = tx.clone();
+        std::thread::Builder::new()
+            .name("cord-video".into())
+            .spawn(move || {
+                while let Ok(png) = frame(&mut output) {
+                    if frames.send(Event::Frame(png)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        std::thread::Builder::new()
+            .name("cord-player".into())
+            .spawn(move || {
+                for line in BufReader::new(reader).lines().map_while(Result::ok) {
+                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                        continue;
+                    };
+                    let event = match v["event"].as_str() {
+                        Some("playback-restart") => Event::Ready,
+                        Some("end-file") if v["reason"] == "error" => Event::Failed,
+                        None if v["error"] != "success" => Event::Failed,
+                        _ => continue,
+                    };
+                    if tx.send(event).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        player.output(large)?;
+        player.send(json!(["loadfile", source]))?;
+        Ok(player)
+    }
+    fn send(&mut self, command: serde_json::Value) -> io::Result<()> {
+        let line = format!("{}\n", json!({"command":command}));
+        self.ipc.write_all(line.as_bytes())
+    }
+    fn output(&mut self, large: bool) -> io::Result<()> {
+        self.large = large;
+        self.ready = false;
+        self.last = Instant::now();
+        self.send(json!([
+            "set_property",
+            "vf",
+            if large {
+                ""
+            } else {
+                "scale=264:220:force_original_aspect_ratio=decrease"
+            }
+        ]))?;
+        self.send(json!([
+            "set_property",
+            "vo",
+            if large { "gpu-next,gpu,wlshm" } else { "null" }
+        ]))
+    }
+    fn poll(&mut self) -> io::Result<bool> {
+        for event in self.events.try_iter() {
+            match event {
+                Event::Ready => self.ready = true,
+                Event::Failed => return Err(io::ErrorKind::InvalidData.into()),
+                Event::Frame(png) => {
+                    self.pending = false;
+                    self.png = Some(png);
+                }
+            }
+        }
+        if let Some(status) = self.child.try_wait()? {
+            return if status.success() {
+                Ok(false)
+            } else {
+                Err(io::ErrorKind::Other.into())
+            };
+        }
+        if (!self.ready || self.pending) && self.last.elapsed() > Duration::from_secs(30) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        if self.ready
+            && !self.pending
+            && !self.large
+            && (!self.paused || self.png.is_none())
+            && self.last.elapsed() >= Duration::from_millis(50)
+        {
+            self.send(json!(["screenshot-to-file", "/dev/stdout", "video"]))?;
+            self.pending = true;
+            self.last = Instant::now();
+        }
+        Ok(true)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Video {
+    active: Option<(MessageId, String)>,
+    player: Option<Player>,
+    slot: Option<R>,
+    last_click: Option<Instant>,
+}
+impl Video {
+    pub(super) fn click(&mut self, app: &App, id: MessageId, url: String, large: bool) {
+        if app.remote {
+            return;
+        }
+        let same = self.matches(id, &url);
+        if same
+            && self
+                .last_click
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+            && self.player.as_ref().is_some_and(|p| p.large == large)
+        {
+            return;
+        }
+        self.last_click = Some(Instant::now());
+        if same {
+            if let Some(p) = self.player.as_mut() {
+                let result = if p.large != large {
+                    p.output(large)
+                } else if large {
+                    return;
+                } else {
+                    p.paused = !p.paused;
+                    p.send(json!(["set_property", "pause", p.paused]))
+                };
+                if result.is_err() {
+                    self.player = None
+                }
+                return;
+            }
+        }
+        self.player = None;
+        self.active = Some((id, url.clone()));
+        let source = if app.session_path.is_none() {
+            // Offline replay never follows a message URL.
+            let Ok(path) = std::env::var("STARCORD_REPLAY_VIDEO") else {
+                return;
+            };
+            if !std::path::Path::new(&path).is_file() {
+                return;
+            }
+            path
+        } else {
+            if !url::Url::parse(&url).is_ok_and(|u| u.scheme() == "https" && u.has_host()) {
+                return;
+            }
+            if tiktok(&url) {
+                format!("ytdl://{url}")
+            } else {
+                url
+            }
+        };
+        self.player = Player::start(&source, large).ok();
+    }
+    fn matches(&self, id: MessageId, url: &str) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|(m, u)| *m == id && u == url)
+    }
+    pub(super) fn tick(&mut self) {
+        self.slot = None;
+        if let Some(p) = &mut self.player {
+            match p.poll() {
+                Ok(true) => {}
+                Ok(false) => *self = Self::default(),
+                Err(_) => self.player = None,
+            }
+        }
+    }
+    pub(super) fn finish_layout(&mut self) {
+        // Never leave an invisible inline player producing audio.
+        if self.slot.is_none() && self.player.as_ref().is_some_and(|p| !p.large) {
+            *self = Self::default();
+        }
+    }
+    pub(super) fn image(&self) -> Option<(R, &String)> {
+        let p = self.player.as_ref()?;
+        if p.large {
+            return None;
+        }
+        Some((self.slot?, p.png.as_ref()?))
+    }
+    pub(super) fn controls(
+        &mut self,
+        p: &mut Pen,
+        hits: &mut Vec<(R, Target)>,
+        id: MessageId,
+        url: &str,
+        r: R,
+    ) -> bool {
+        let active = self.matches(id, url);
+        if active {
+            self.slot = Some(R::new(r.x + 8, r.y + 8, r.width, r.height))
+        }
+        let label = match (active, self.player.as_ref()) {
+            (false, _) => "Play",
+            (true, None) => "Retry",
+            (_, Some(v)) if v.large => "Inline",
+            (_, Some(v)) if v.paused => "Resume",
+            (_, Some(v)) if !v.ready => "Loading",
+            _ => "Pause",
+        };
+        let a = R::new(r.x, r.y + r.height, r.width / 2, 26);
+        let b = R::new(r.x + a.width, a.y, r.width - a.width, 26);
+        let failed = active && self.player.is_none();
+        let right = if failed { "Browser" } else { "Larger" };
+        for (rect, text, large) in [(a, label, false), (b, right, true)] {
+            p.fill(rect, SEL, 0);
+            p.ring(rect, LINE, 0);
+            p.centred(rect, text, LILAC, 12, true);
+            let target = if failed && large {
+                Target::File(id, url.into(), ExternalKind::Link)
+            } else {
+                Target::Video(id, url.into(), large)
+            };
+            hits.push((rect, target));
+        }
+        hits.push((r, Target::Video(id, url.into(), false)));
+        if failed {
+            p.fill(r, PANEL, 14);
+            p.centred(r, "Video unavailable", DIM, 12, false);
+        }
+        failed || (active && self.image().is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_tiktok_hosts_use_the_site_extractor() {
+        for url in [
+            "https://vm.tiktok.com/example",
+            "https://tiktok.com/@example/video/1",
+        ] {
+            assert!(tiktok(url));
+        }
+        for url in [
+            "https://tiktok.com.invalid/",
+            "https://tiktok.com@example.invalid/",
+            "http://tiktok.com/",
+            "file:///example",
+        ] {
+            assert!(!tiktok(url));
+        }
+    }
+
+    #[test]
+    fn frame_reader_consumes_one_png_and_rejects_oversized_chunks() {
+        let sample = include_bytes!("../../../../../../testdata/media/harbour.png");
+        let pair = [sample.as_slice(), sample.as_slice()].concat();
+        let mut input = pair.as_slice();
+        assert_eq!(frame(&mut input).unwrap(), STANDARD.encode(sample));
+        assert_eq!(input, sample);
+        assert!(frame(&b"\x89PNG\r\n\x1a\n\xff\xff\xff\xffIDAT"[..]).is_err());
+        assert!(frame(&sample[..16]).is_err());
+    }
+
+    #[test]
+    fn repeated_embed_and_text_link_share_a_single_playable_card() {
+        let url = "https://www.tiktok.com/@fiction/video/123";
+        let embed =
+            json!({"type":"video","url":url,"video":{"url":"https://example.invalid/embed"}});
+        let mut message: crate::discord::model::Message = serde_json::from_value(json!({
+            "id":"500000000000000091","channel_id":"400000000000000001",
+            "author":{"id":"100000000000000002","username":"Alex"},
+            "content":url,"embeds":[embed,embed]
+        }))
+        .unwrap();
+        let media = chat::media::MediaStore::new();
+        for _ in 0..2 {
+            let items = art::items(&message, true, &media);
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].open, Some((url, ExternalKind::Video)));
+            assert_eq!(items[0].size(120).0, 120);
+            message.embeds.clear();
+        }
+        message.content = format!("||{url}||");
+        assert!(art::items(&message, true, &media).is_empty());
+    }
+}

@@ -2,6 +2,7 @@
 //! addresses image assets. Text and hit rectangles share the same coordinates.
 mod art;
 mod selection;
+mod video;
 use selection::Source;
 mod subscriptions;
 use super::*;
@@ -39,11 +40,14 @@ enum Target {
     Up,
     Down,
     Message(MessageId),
+    Video(MessageId, String, bool),
     File(MessageId, String, ExternalKind),
     Drop(usize),
 }
 #[derive(Default)]
 pub(in crate::ui::app::native) struct Dock {
+    video: video::Video,
+    pressed: Option<(u16, u16, Target)>,
     strip: subscriptions::Strip,
     menu: Option<(u16, u16, ChannelId)>,
     folded: bool,
@@ -159,6 +163,7 @@ impl Dock {
                 app.focus_module(ModuleId::Conversation);
                 app.chat.select(id);
             }
+            Video(id, url, large) => self.video.click(app, id, url, large),
             File(id, url, kind) => app.attachment_clicked(id, url, kind, true),
             Drop(i) => app.composer.drop_attachment(i),
         }
@@ -268,6 +273,7 @@ impl Native {
                 true
             }
             Input::CancelPointer => {
+                d.pressed = None;
                 d.selection.cancel();
                 true
             }
@@ -296,7 +302,36 @@ impl Native {
                 let (x, y) = (x as u16, y as u16);
                 if action == "drag" || action == "up" {
                     if *button == 0 {
+                        if let Some((sx, sy, t)) = d.pressed.take() {
+                            if sx.abs_diff(x) <= 3 && sy.abs_diff(y) <= 3 {
+                                if action == "drag" {
+                                    d.pressed = Some((sx, sy, t))
+                                } else if d
+                                    .hits
+                                    .iter()
+                                    .any(|(r, target)| *target == t && r.contains(x, y))
+                                {
+                                    d.activate(app, t)
+                                }
+                            }
+                            return true;
+                        }
                         d.selection.motion(x, y, action == "up", app, &d.measured);
+                        if let Some((id, url)) = d.selection.link.take() {
+                            let target = d.hits.iter().find_map(|(_, t)| match t {
+                                Target::Video(m, u, false) if *m == id && *u == url => {
+                                    Some(u.clone())
+                                }
+                                _ => None,
+                            });
+                            if let Some(target) = target {
+                                d.video.click(app, id, target, false)
+                            } else if video::tiktok(&url) {
+                                d.video.click(app, id, url, true)
+                            } else {
+                                app.open_elsewhere(url, ExternalKind::Link)
+                            }
+                        }
                     }
                     return true;
                 }
@@ -328,6 +363,7 @@ impl Native {
                         }
                     }
                 } else if action == "down" {
+                    d.pressed = None;
                     app.set_terminal_focus(true);
                     if d.popup_click(app, x, y, *button) {
                         return true;
@@ -349,7 +385,11 @@ impl Native {
                                 }
                                 _ => d.selection.reset(),
                             }
-                            d.activate(app, t)
+                            if matches!(t, Target::File(..) | Target::Video(..)) {
+                                d.pressed = Some((x, y, t))
+                            } else {
+                                d.activate(app, t)
+                            }
                         } else if *button == 1 && t == Target::Compose {
                             d.selection.context(Source::Draft, x, y, v);
                         } else if let (1, Target::Message(id)) = (*button, &t) {
@@ -385,7 +425,9 @@ impl Native {
         self.revision = self.revision.wrapping_add(1);
         scene.revision = self.revision;
         if v.width < 220 || v.height < 320 {
-            self.dock.as_mut().unwrap().hits.clear();
+            let dock = self.dock.as_mut().unwrap();
+            dock.hits.clear();
+            dock.video = Default::default();
             return scene;
         }
         let (w, h) = (v.width as u16 - 16, v.height as u16);
@@ -395,6 +437,8 @@ impl Native {
         d.selection.frame();
         if d.channel != app.nav.channel {
             d.selection.reset();
+            d.video = Default::default();
+            d.pressed = None;
             d.channel = app.nav.channel;
             d.scroll = 0;
         }
@@ -411,7 +455,9 @@ impl Native {
         let mut places = vec![];
         app.chat.media.begin_frame();
         d.strip.refresh(app);
+        d.video.tick();
         d.thread(app, &mut p, w, compose, &mut places);
+        d.video.finish_layout();
         d.composer(app, &mut p, w, compose);
         d.list(app, &mut p, w, list, footer - 8, &mut places);
         d.footer(app, &mut p, w, footer - 8);
@@ -465,16 +511,22 @@ impl Native {
         // CORE allows 16 placements including the surface, but only eight
         // distinct preview IDs. Repeated icons can share a preview.
         let placement_cap = (usize::from(v.columns) * usize::from(v.rows) - 1).min(15);
+        let video = d
+            .video
+            .image()
+            .filter(|_| placement_cap > 0)
+            .map(|(r, png)| (r, png.clone()));
+        let reserved = usize::from(video.is_some());
         let shown = self.media(
             &mut scene.components,
             &places,
             &|_| source,
             &mut HashSet::new(),
             &mut 6_000_000,
-            placement_cap.min(8),
+            placement_cap.min(8) - reserved,
         );
-        scene.components.truncate(placement_cap + 1);
-        for (i, index) in shown.into_iter().take(placement_cap).enumerate() {
+        scene.components.truncate(placement_cap + 1 - reserved);
+        for (i, index) in shown.into_iter().take(placement_cap - reserved).enumerate() {
             let r = places[index].rect;
             let slot = Cells {
                 x: (i as u16 + 1) % v.columns,
@@ -489,6 +541,26 @@ impl Native {
                 .push(starcore::terminal_graphics::placement::Placement::new(
                     slot,
                     R::new(r.x, r.y, r.width, r.height),
+                ));
+        }
+        if let Some((target, png)) = video {
+            let i = scene.components.len() as u16;
+            let rect = Cells {
+                x: i % v.columns,
+                y: i / v.columns,
+                ..source
+            };
+            scene.components.push(Component::Image {
+                rect,
+                id: format!("cord-video-{:x}", starcore::graphics::ImageId::of(&png).0),
+                png: Some(png),
+                scale: ImageScale::Smooth,
+                zoom: 100,
+            });
+            scene
+                .placements
+                .push(starcore::terminal_graphics::placement::Placement::new(
+                    rect, target,
                 ));
         }
         scene
@@ -981,14 +1053,25 @@ impl Dock {
                 .into_iter()
                 .rev()
             {
-                let (aw, ah) = item.size(max);
+                let (aw, mut ah) = item.size(max);
+                let video = item.open.filter(|(_, kind)| *kind == ExternalKind::Video);
+                if video.is_some() {
+                    ah = ah.min((i32::from(end) - upper - 36).max(24) as u16);
+                    bottom -= 26;
+                }
                 bottom -= i32::from(ah);
-                if bottom >= upper && bottom + i32::from(ah) <= i32::from(end) {
+                if bottom >= upper
+                    && bottom + i32::from(ah) + if video.is_some() { 26 } else { 0 }
+                        <= i32::from(end)
+                {
                     let x = if mine { w - 22 - aw } else { 22 };
                     let r = R::new(x, bottom as u16, aw, ah);
                     p.fill(r, "#2c3034", 14);
                     p.centred(r, item.label, DIM, 12, false);
-                    if let Some(key) = item.key {
+                    let playing = video.is_some_and(|(url, _)| {
+                        self.video.controls(p, &mut self.hits, m.id, url, r)
+                    });
+                    if let Some(key) = item.key.filter(|_| !playing) {
                         app.chat
                             .media
                             .want_pixels(&key, (u32::from(aw), u32::from(ah)));
@@ -1003,7 +1086,7 @@ impl Dock {
                             room: None,
                         });
                     }
-                    if let Some((url, kind)) = item.open {
+                    if let Some((url, kind)) = item.open.filter(|_| video.is_none()) {
                         self.hits.push((r, Target::File(m.id, url.into(), kind)));
                     }
                 }

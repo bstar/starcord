@@ -68,6 +68,15 @@ pub(super) struct Item<'a> {
 
 impl Item<'_> {
     pub(super) fn size(&self, max: u16) -> (u16, u16) {
+        if matches!(self.open, Some((_, ExternalKind::Video))) {
+            let x = self.dimensions.0.unwrap_or(16).max(1) as f32;
+            let y = self.dimensions.1.unwrap_or(9).max(1) as f32;
+            let scale = (f32::from(max.min(264)) / x).min(220. / y);
+            return (
+                ((x * scale) as u16).max(120).min(max),
+                ((y * scale) as u16).max(36),
+            );
+        }
         if self.key.is_none() {
             return (max.min(240), 36);
         }
@@ -108,6 +117,51 @@ pub(super) fn items<'a>(
         return items;
     }
     for embed in &m.embeds {
+        let page = embed.url.as_deref();
+        let video = embed.video.as_ref();
+        let direct = video.and_then(|v| v.proxy_url.as_deref().or(v.url.as_deref()));
+        let target = if page.is_some_and(video::tiktok) {
+            page
+        } else if embed.kind == crate::discord::model::EmbedKind::Video
+            || (video.is_some() && !embed.is_playable())
+        {
+            direct
+                .filter(|s| {
+                    s.split('?')
+                        .next()
+                        .is_some_and(|p| p.ends_with(".mp4") || p.ends_with(".webm"))
+                })
+                .or(page)
+                .or(direct)
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            let still = embed.still();
+            let size = video
+                .filter(|v| v.width.is_some() && v.height.is_some())
+                .or(still);
+            let key = still
+                .and_then(|s| s.proxy_url.as_ref().or(s.url.as_ref()))
+                .map(|url| MediaKey::EmbedImage { url: url.clone() });
+            if items
+                .iter()
+                .any(|item| item.open == Some((target, ExternalKind::Video)))
+            {
+                continue;
+            }
+            items.push(Item {
+                label: embed.title.as_deref().unwrap_or("Video"),
+                key,
+                open: Some((target, ExternalKind::Video)),
+                dimensions: if size.is_none() && video::tiktok(target) {
+                    (Some(9), Some(16))
+                } else {
+                    (size.and_then(|s| s.width), size.and_then(|s| s.height))
+                },
+            });
+            continue;
+        }
         let Some(still) = embed.still() else { continue };
         let Some(url) = still
             .proxy_url
@@ -130,6 +184,24 @@ pub(super) fn items<'a>(
             key: Some(key),
             open: Some((target, ExternalKind::Link)),
         });
+    }
+    for link in m
+        .content
+        .split_whitespace()
+        .map(|w| w.trim_matches(['<', '>', ',', '.']))
+        .filter(|w| video::tiktok(w))
+    {
+        if !items
+            .iter()
+            .any(|item| item.open == Some((link, ExternalKind::Video)))
+        {
+            items.push(Item {
+                label: "TikTok",
+                key: None,
+                open: Some((link, ExternalKind::Video)),
+                dimensions: (Some(9), Some(16)),
+            });
+        }
     }
     items
 }
