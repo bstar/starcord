@@ -441,6 +441,9 @@ impl Controller for Native {
         self.dock.is_none()
     }
     fn effects(&mut self) -> Vec<ServerMessage> {
+        if let Some(text) = self.dock.as_mut().and_then(|d| d.copied()) {
+            return vec![ServerMessage::Clipboard { text }];
+        }
         if std::mem::take(&mut self.toggle_presentation) {
             vec![ServerMessage::TogglePresentation]
         } else {

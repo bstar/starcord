@@ -1,6 +1,8 @@
 //! Thread First uses physical pixels throughout. The scene lattice only
 //! addresses image assets. Text and hit rectangles share the same coordinates.
 mod art;
+mod selection;
+use selection::Source;
 mod subscriptions;
 use super::*;
 use crate::discord::snowflake::{ChannelId, MessageId};
@@ -60,9 +62,12 @@ pub(in crate::ui::app::native) struct Dock {
     measured: std::collections::HashMap<MessageId, Bubble>,
     reveal: Option<MessageId>,
     last_selected: Option<MessageId>,
-    caret: Vec<(u16, usize)>,
+    selection: selection::Selection,
 }
 impl Dock {
+    pub(in crate::ui::app::native) fn copied(&mut self) -> Option<String> {
+        self.selection.clipboard.take()
+    }
     pub(in crate::ui::app::native) fn reading(&self) -> bool {
         !self.searching && self.scroll == 0 && !self.servers
     }
@@ -134,6 +139,9 @@ impl Dock {
         }
     }
     fn key(&mut self, app: &mut App, k: K, m: M) -> bool {
+        if self.selection_key(app, k, m) {
+            return true;
+        }
         if let Some((_, _, id)) = self.menu.take() {
             if k == K::Enter {
                 self.strip.toggle(id, app);
@@ -234,6 +242,16 @@ impl Native {
                 d.reset();
                 true
             }
+            Input::CancelPointer => {
+                d.selection.cancel();
+                true
+            }
+            Input::Paste { .. } => {
+                if app.layout.focus() == ModuleId::Compose {
+                    d.replace_selected(app);
+                }
+                false
+            }
             Input::Pointer {
                 action,
                 button,
@@ -251,6 +269,12 @@ impl Native {
                     return true;
                 }
                 let (x, y) = (x as u16, y as u16);
+                if action == "drag" || action == "up" {
+                    if *button == 0 {
+                        d.selection.motion(x, y, action == "up", app, &d.measured);
+                    }
+                    return true;
+                }
                 if (40..68).contains(&y) && d.strip.height() > 0 && action.starts_with("scroll_") {
                     d.strip
                         .scroll(matches!(action.as_str(), "scroll_up" | "scroll_left"));
@@ -280,6 +304,9 @@ impl Native {
                     }
                 } else if action == "down" {
                     app.set_terminal_focus(true);
+                    if d.popup_click(app, x, y, *button) {
+                        return true;
+                    }
                     if let Some((mx, my, id)) = d.menu.take() {
                         if *button == 0 && R::new(mx, my, 144, 32).contains(x, y) {
                             d.strip.toggle(id, app);
@@ -290,14 +317,18 @@ impl Native {
                         d.hits.iter().rev().find(|(r, _)| r.contains(x, y)).cloned()
                     {
                         if *button == 0 {
-                            if t == Target::Compose {
-                                if let Some((_, at)) =
-                                    d.caret.iter().min_by_key(|(px, _)| px.abs_diff(x))
-                                {
-                                    app.composer.input.set_cursor(*at);
+                            match t {
+                                Target::Compose => d.selection.begin(Source::Draft, x, y, app),
+                                Target::Message(id) => {
+                                    d.selection.begin(Source::Bubble(id), x, y, app)
                                 }
+                                _ => d.selection.reset(),
                             }
                             d.activate(app, t)
+                        } else if *button == 1 && t == Target::Compose {
+                            d.selection.context(Source::Draft, x, y, v);
+                        } else if let (1, Target::Message(id)) = (*button, &t) {
+                            d.selection.context(Source::Bubble(*id), x, y, v);
                         } else if let (1, Target::Channel(id)) = (*button, &t) {
                             if app
                                 .core
@@ -311,9 +342,6 @@ impl Native {
                                     *id,
                                 ));
                             }
-                        } else if *button == 1 && matches!(t, Target::Message(_)) {
-                            d.activate(app, t);
-                            app.open_menu(u16::MAX, u16::MAX);
                         }
                     }
                 }
@@ -339,7 +367,9 @@ impl Native {
         let d = self.dock.as_mut().unwrap();
         let app = &mut self.app;
         let old = std::mem::take(&mut d.hits);
+        d.selection.frame();
         if d.channel != app.nav.channel {
+            d.selection.reset();
             d.channel = app.nav.channel;
             d.scroll = 0;
         }
@@ -367,6 +397,7 @@ impl Native {
             p.centred(r, d.strip.label(id), LILAC, 13, true);
             places.retain(|place| !place.rect.intersects(Rect::new(x, y, 144, 32)));
         }
+        d.selection.paint(&mut p, &mut places);
         // Keep the chrome visible even when a long thread contains many authors.
         places.sort_by_key(|place| {
             if place.rect.y < 128 {
@@ -762,6 +793,14 @@ impl Dock {
         } else {
             text[start..].split('\n').next().unwrap_or("")
         };
+        self.selection.line(
+            p,
+            Source::Draft,
+            R::new(70, y + 24, room, 18),
+            start,
+            if text.is_empty() { "" } else { line },
+            false,
+        );
         p.text(
             R::new(70, y + 24, room, 18),
             line,
@@ -769,19 +808,6 @@ impl Dock {
             13,
             false,
         );
-        self.caret.clear();
-        let shown = &text[start..].split('\n').next().unwrap_or("");
-        for at in shown
-            .char_indices()
-            .map(|(i, _)| i)
-            .chain(std::iter::once(shown.len()))
-        {
-            let offset = width_of(&shown[..at], 13, false);
-            if offset > room {
-                break;
-            }
-            self.caret.push((78 + offset, start + at));
-        }
         if focused {
             p.fill(
                 R::new(69 + width_of(&before[start..], 13, false), y + 25, 2, 16),
@@ -1003,9 +1029,18 @@ impl Dock {
                     {
                         p.ring(r, LILAC, 18);
                     }
-                    for (j, line) in lines.iter().enumerate() {
+                    for (j, range) in lines.iter().enumerate() {
+                        let line = &cached.text[range.clone()];
                         let y = bottom + 7 + 19 * j as i32;
                         if y >= upper && y + 19 <= base {
+                            self.selection.line(
+                                p,
+                                Source::Bubble(m.id),
+                                R::new(x + 12, y as u16, bw - 20, 19),
+                                range.start,
+                                line,
+                                mine,
+                            );
                             p.text(
                                 R::new(x + 12, y as u16, bw - 20, 19),
                                 line,
@@ -1178,7 +1213,8 @@ struct Bubble {
     max: u16,
     mine: bool,
     width: u16,
-    lines: Vec<String>,
+    text: String,
+    lines: Vec<std::ops::Range<usize>>,
 }
 impl Bubble {
     fn new(m: &std::sync::Arc<crate::discord::model::Message>, max: u16, mine: bool) -> Self {
@@ -1214,7 +1250,14 @@ impl Bubble {
             max,
             mine,
             width,
-            lines: lines.into_iter().map(str::to_owned).collect(),
+            lines: lines
+                .into_iter()
+                .map(|line| {
+                    let start = line.as_ptr() as usize - text.as_ptr() as usize;
+                    start..start + line.len()
+                })
+                .collect(),
+            text,
         }
     }
 }
