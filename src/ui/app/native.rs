@@ -1043,6 +1043,39 @@ mod tests {
     }
 
     #[test]
+    fn dock_switches_between_friends_and_channels_without_leaving_the_thread() {
+        for (width, height) in [(320, 640), (729, 2124), (1280, 800)] {
+            let (native, _idle) = loaded();
+            let mut n = native.with_dock(true);
+            let v = sized(width, height);
+            let has = |scene: &Scene, label: &str| {
+                scene.components.iter().any(|c|matches!(c,Component::Surface{surface,..} if surface.nodes.iter().any(|node|matches!(node,Primitive::Text{text,..} if text==label))))
+            };
+            let thread = n.app.nav.channel;
+            n.app.composer.input.set_text("draft");
+            assert!(has(&n.scene(v), "Friends"));
+            let y = height - 40 - (height / 3).clamp(112, 264);
+            press(&mut n, width - 80, y + 50);
+            n.scene(v);
+            press(&mut n, 30, y + 10);
+            n.scene(v);
+            press(&mut n, width - 46, 22);
+            let home = n.scene(v);
+            assert!(has(&home, "FRIENDS + DMs"));
+            assert!(has(&home, "Channels"));
+            assert!(!has(&home, "#rules"));
+            assert!(n.app.nav.guild.is_none());
+            press(&mut n, width - 46, 22);
+            let scene = n.scene(v);
+            assert!(has(&scene, "CHANNELS"));
+            assert!(has(&scene, "#rules"));
+            assert_eq!(n.app.nav.channel, thread);
+            assert_eq!(n.app.composer.text(), "draft");
+            assert!(has(&scene, "Right-click a channel to subscribe"));
+        }
+    }
+
+    #[test]
     fn dock_channel_context_persists_private_bookmarks_and_switches_channels() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();

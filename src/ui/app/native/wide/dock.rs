@@ -24,6 +24,7 @@ const SEL: &str = "#272634";
 #[derive(Clone, Debug, PartialEq)]
 enum Target {
     Servers,
+    ToggleList,
     Guild(usize),
     Channel(ChannelId),
     Friend(usize),
@@ -47,6 +48,7 @@ pub(in crate::ui::app::native) struct Dock {
     menu: Option<(u16, u16, ChannelId)>,
     folded: bool,
     servers: bool,
+    last_guild: Option<crate::discord::snowflake::GuildId>,
     searching: bool,
     query: String,
     unread: bool,
@@ -84,12 +86,33 @@ impl Dock {
             }
             Servers => {
                 self.servers = !self.servers;
+                self.unread = false;
                 self.folded = false;
                 self.query.clear();
                 self.reset();
                 self.searching = true;
             }
+            ToggleList => {
+                let index = if let Some(id) = app.nav.guild {
+                    self.last_guild = Some(id);
+                    app.view.guilds.iter().position(|g| g.id.is_none())
+                } else {
+                    app.view
+                        .guilds
+                        .iter()
+                        .position(|g| g.id.is_some() && g.id == self.last_guild)
+                        .or_else(|| app.view.guilds.iter().position(|g| g.id.is_some()))
+                };
+                if let Some(i) = index {
+                    self.folded = false;
+                    self.unread = false;
+                    self.activate(app, Guild(i));
+                } else {
+                    app.note("No servers available");
+                }
+            }
             Guild(i) => {
+                self.last_guild = app.nav.guild.or(self.last_guild);
                 app.select_guild(i);
                 self.servers = false;
                 self.query.clear();
@@ -97,6 +120,8 @@ impl Dock {
                 self.searching = true;
             }
             Channel(id) => {
+                self.last_guild = app.nav.guild.or(self.last_guild);
+                self.servers = false;
                 app.open_channel(id);
                 self.searching = false;
                 self.scroll = 0;
@@ -504,8 +529,10 @@ impl Dock {
             R::new(12, y + 7, 114, 18),
             if self.servers {
                 "SERVERS"
+            } else if app.nav.guild.is_some() {
+                "CHANNELS"
             } else {
-                "CONVERSATIONS"
+                "FRIENDS + DMs"
             },
             INK,
             11,
@@ -535,8 +562,10 @@ impl Dock {
         let empty = self.query.is_empty();
         let prompt = if self.servers {
             "Search servers"
+        } else if app.nav.guild.is_some() {
+            "Search channels"
         } else {
-            "Search conversations"
+            "Search friends and DMs"
         };
         let len = p.text(
             R::new(19, y + 45, w - 130, 18),
@@ -579,7 +608,7 @@ impl Dock {
             for (i, g) in app.view.guilds.iter().enumerate() {
                 add(&g.name, Target::Guild(i), g.mentions.max(g.unread as u32));
             }
-        } else {
+        } else if app.nav.guild.is_some() {
             for row in &app.view.channels {
                 if let channels::Row::Channel {
                     id,
@@ -598,6 +627,7 @@ impl Dock {
                     );
                 }
             }
+        } else {
             for (i, row) in app.view.messages.iter().enumerate() {
                 match row {
                     dms::Row::Dm {
@@ -612,9 +642,7 @@ impl Dock {
                         Target::Channel(*id),
                         (*mentions).max((*unread && !muted) as u32),
                     ),
-                    dms::Row::Friend { name, .. } if app.nav.guild.is_none() => {
-                        add(name, Target::Friend(i), 0)
-                    }
+                    dms::Row::Friend { name, .. } => add(name, Target::Friend(i), 0),
                     _ => {}
                 }
             }
@@ -727,6 +755,19 @@ impl Dock {
         p.fill(R::new(0, y, w, 1), LINE, 0);
         let ready = app.conn.is_ready();
         p.fill(R::new(12, y + 17, 6, 6), if ready { MINT } else { DIM }, 0);
+        if self.searching
+            && !self.folded
+            && (self.servers || app.nav.guild.is_some())
+            && self.strip.height() == 0
+        {
+            let hint = if self.servers {
+                "Choose a server to see its channels"
+            } else {
+                "Right-click a channel to subscribe"
+            };
+            p.text(R::new(25, y + 11, w - 36, 18), hint, INK, 11, false);
+            return;
+        }
         let label = app
             .note
             .as_ref()
@@ -1160,7 +1201,8 @@ impl Dock {
                 }
             }
         }
-        bar(p, w, 0, 108, w - 84);
+        let guild_width = if w >= 280 { (w - 220).min(140) } else { 0 };
+        bar(p, w, 0, 108, w - 100 - guild_width);
         for (i, ch) in "STAR/CORD".chars().enumerate() {
             p.text(
                 R::new(12 + (i * 19 / 2) as u16, 7, 11, 18),
@@ -1173,8 +1215,28 @@ impl Dock {
                 *mono = true;
             }
         }
-        right(p, w - 12, 7, &fit(guild, 68, 11, false).0, LILAC);
+        if guild_width > 0 {
+            right(p, w - 94, 7, &fit(guild, guild_width, 11, false).0, DIM);
+        }
+        let control = R::new(w - 86, 4, 80, 24);
+        p.fill(control, PANEL, 0);
+        p.ring(control, LINE, 0);
+        p.centred(
+            control,
+            if app.nav.guild.is_some() {
+                "Friends"
+            } else {
+                "Channels"
+            },
+            LILAC,
+            11,
+            true,
+        );
         self.hits.push((R::new(0, 0, w, 32), Target::Servers));
+        self.hits.push((
+            R::new(w - 90 - guild_width, 0, 90 + guild_width, 32),
+            Target::ToggleList,
+        ));
     }
 }
 
