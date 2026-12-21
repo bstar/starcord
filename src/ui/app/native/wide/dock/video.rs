@@ -69,7 +69,13 @@ impl Player {
         let (ipc, client) = UnixStream::pair()?;
         ipc.set_write_timeout(Some(Duration::from_millis(5)))?;
         let reader = ipc.try_clone()?;
-        let mut child = Command::new("mpv")
+        let mut command = Command::new("mpv");
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            command
+                .env("SDL_VIDEODRIVER", "wayland")
+                .env("SDL_VIDEO_DRIVER", "wayland");
+        }
+        let mut child = command
             .args([
                 "--no-config",
                 "--load-scripts=no",
@@ -159,7 +165,15 @@ impl Player {
         self.send(json!([
             "set_property",
             "vo",
-            if large { "gpu-next,gpu,wlshm" } else { "null" }
+            // mpv's native Wayland outputs can submit a zero-sized viewport
+            // on STAR/WM's initial 0x0 configure. SDL negotiates a valid size.
+            if !large {
+                "null"
+            } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                "sdl,gpu-next,gpu,wlshm"
+            } else {
+                "gpu-next,gpu"
+            }
         ]))
     }
     fn poll(&mut self) -> io::Result<bool> {
