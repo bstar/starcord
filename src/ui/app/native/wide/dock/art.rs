@@ -67,16 +67,18 @@ pub(super) struct Item<'a> {
 }
 
 impl Item<'_> {
+    pub(super) fn video_size(&self, room: u16, height: u16, playing: bool) -> (u16, u16) {
+        let x = self.dimensions.0.unwrap_or(16).max(1) as f32;
+        let y = self.dimensions.1.unwrap_or(9).max(1) as f32;
+        let (max_w, max_h) = if playing { (432, 360) } else { (264, 220) };
+        let scale = (f32::from(room.min(max_w)) / x).min(f32::from(height.min(max_h)) / y);
+        (
+            ((x * scale).round() as u16).max(188).min(room),
+            ((y * scale).round() as u16).max(36).min(height),
+        )
+    }
+
     pub(super) fn size(&self, max: u16) -> (u16, u16) {
-        if matches!(self.open, Some((_, ExternalKind::Video))) {
-            let x = self.dimensions.0.unwrap_or(16).max(1) as f32;
-            let y = self.dimensions.1.unwrap_or(9).max(1) as f32;
-            let scale = (f32::from(max.min(264)) / x).min(220. / y);
-            return (
-                ((x * scale) as u16).max(120).min(max),
-                ((y * scale) as u16).max(36),
-            );
-        }
         if self.key.is_none() {
             return (max.min(240), 36);
         }

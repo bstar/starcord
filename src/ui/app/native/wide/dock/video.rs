@@ -159,7 +159,7 @@ impl Player {
             if large {
                 ""
             } else {
-                "scale=264:220:force_original_aspect_ratio=decrease"
+                "scale=432:360:force_original_aspect_ratio=decrease"
             }
         ]))?;
         self.send(json!([
@@ -216,6 +216,7 @@ pub(super) struct Video {
     active: Option<(MessageId, String)>,
     player: Option<Player>,
     slot: Option<R>,
+    pub(super) pointer: Option<(u16, u16)>,
     last_click: Option<Instant>,
 }
 impl Video {
@@ -272,6 +273,9 @@ impl Video {
         };
         self.player = Player::start(&source, large).ok();
     }
+    pub(super) fn inline(&self, id: MessageId, url: &str) -> bool {
+        self.matches(id, url) && self.player.as_ref().is_some_and(|p| !p.large)
+    }
     fn matches(&self, id: MessageId, url: &str) -> bool {
         self.active
             .as_ref()
@@ -307,6 +311,7 @@ impl Video {
         id: MessageId,
         url: &str,
         r: R,
+        pressed: Option<&Target>,
     ) -> bool {
         let active = self.matches(id, url);
         if active {
@@ -320,19 +325,23 @@ impl Video {
             (_, Some(v)) if !v.ready => "Loading",
             _ => "Pause",
         };
-        let a = R::new(r.x, r.y + r.height, r.width / 2, 26);
-        let b = R::new(r.x + a.width, a.y, r.width - a.width, 26);
+        let [a, b] = controls::buttons(r);
         let failed = active && self.player.is_none();
         let right = if failed { "Browser" } else { "Larger" };
         for (rect, text, large) in [(a, label, false), (b, right, true)] {
-            p.fill(rect, SEL, 0);
-            p.ring(rect, LINE, 0);
-            p.centred(rect, text, LILAC, 12, true);
             let target = if failed && large {
                 Target::File(id, url.into(), ExternalKind::Link)
             } else {
                 Target::Video(id, url.into(), large)
             };
+            controls::draw(
+                p,
+                rect,
+                text,
+                !large,
+                self.pointer,
+                pressed == Some(&target),
+            );
             hits.push((rect, target));
         }
         hits.push((r, Target::Video(id, url.into(), false)));
@@ -393,7 +402,10 @@ mod tests {
             let items = art::items(&message, true, &media);
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].open, Some((url, ExternalKind::Video)));
-            assert_eq!(items[0].size(120).0, 120);
+            let item = &items[0];
+            assert_eq!(item.video_size(120, 180, true), (120, 180));
+            assert_eq!(item.video_size(460, 500, false), (188, 220));
+            assert_eq!(item.video_size(460, 500, true), (203, 360));
             message.embeds.clear();
         }
         message.content = format!("||{url}||");

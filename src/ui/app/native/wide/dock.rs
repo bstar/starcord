@@ -1,6 +1,7 @@
 //! Thread First uses physical pixels throughout. The scene lattice only
 //! addresses image assets. Text and hit rectangles share the same coordinates.
 mod art;
+mod controls;
 mod selection;
 mod video;
 use selection::Source;
@@ -274,6 +275,7 @@ impl Native {
             }
             Input::CancelPointer => {
                 d.pressed = None;
+                d.video.pointer = None;
                 d.selection.cancel();
                 true
             }
@@ -300,6 +302,7 @@ impl Native {
                     return true;
                 }
                 let (x, y) = (x as u16, y as u16);
+                d.video.pointer = Some((x, y));
                 if action == "drag" || action == "up" {
                     if *button == 0 {
                         if let Some((sx, sy, t)) = d.pressed.take() {
@@ -1053,23 +1056,39 @@ impl Dock {
                 .into_iter()
                 .rev()
             {
-                let (aw, mut ah) = item.size(max);
                 let video = item.open.filter(|(_, kind)| *kind == ExternalKind::Video);
-                if video.is_some() {
-                    ah = ah.min((i32::from(end) - upper - 36).max(24) as u16);
-                    bottom -= 26;
-                }
+                let base = bottom;
+                let (aw, ah) = if let Some((url, _)) = video {
+                    bottom -= i32::from(controls::HEIGHT);
+                    // Grow upwards from the controls without pushing an older
+                    // card out of the visible thread when playback starts.
+                    let playing = self.video.inline(m.id, url);
+                    let height =
+                        (i32::from(end) - upper - i32::from(controls::HEIGHT) - 10).clamp(36, 360);
+                    let available = if playing {
+                        (bottom - upper).clamp(height.min(220), height)
+                    } else {
+                        height
+                    };
+                    item.video_size(w - 44, available as u16, playing)
+                } else {
+                    item.size(max)
+                };
                 bottom -= i32::from(ah);
-                if bottom >= upper
-                    && bottom + i32::from(ah) + if video.is_some() { 26 } else { 0 }
-                        <= i32::from(end)
-                {
+                if bottom >= upper && base <= i32::from(end) {
                     let x = if mine { w - 22 - aw } else { 22 };
                     let r = R::new(x, bottom as u16, aw, ah);
                     p.fill(r, "#2c3034", 14);
                     p.centred(r, item.label, DIM, 12, false);
                     let playing = video.is_some_and(|(url, _)| {
-                        self.video.controls(p, &mut self.hits, m.id, url, r)
+                        self.video.controls(
+                            p,
+                            &mut self.hits,
+                            m.id,
+                            url,
+                            r,
+                            self.pressed.as_ref().map(|v| &v.2),
+                        )
                     });
                     if let Some(key) = item.key.filter(|_| !playing) {
                         app.chat
