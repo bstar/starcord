@@ -59,6 +59,81 @@ pub(super) fn place(
     });
 }
 
+pub(super) struct Item<'a> {
+    pub label: &'a str,
+    pub key: Option<MediaKey>,
+    pub open: Option<(&'a str, ExternalKind)>,
+    dimensions: (Option<u32>, Option<u32>),
+}
+
+impl Item<'_> {
+    pub(super) fn size(&self, max: u16) -> (u16, u16) {
+        if self.key.is_none() {
+            return (max.min(240), 36);
+        }
+        let x = self.dimensions.0.unwrap_or(240).max(1) as f32;
+        let y = self.dimensions.1.unwrap_or(160).max(1) as f32;
+        let scale = (f32::from(max.min(264)) / x).min(220. / y).min(1.);
+        (((x * scale) as u16).max(8), ((y * scale) as u16).max(8))
+    }
+}
+
+pub(super) fn items<'a>(
+    m: &'a crate::discord::model::Message,
+    pictures: bool,
+    media: &MediaStore,
+) -> Vec<Item<'a>> {
+    let mut items = Vec::new();
+    for a in &m.attachments {
+        let visible = !a.filename.starts_with("SPOILER_");
+        let kind = if a.is_image() {
+            ExternalKind::Image
+        } else if a.is_video() {
+            ExternalKind::Video
+        } else {
+            ExternalKind::Link
+        };
+        items.push(Item {
+            label: &a.filename,
+            dimensions: (a.width, a.height),
+            key: (visible && pictures && a.is_image()).then(|| MediaKey::Attachment {
+                message: m.id,
+                id: a.id.0,
+                url: a.url.clone(),
+            }),
+            open: visible.then_some((&a.url, kind)),
+        });
+    }
+    if !pictures || m.embeds_suppressed() || m.content.contains("||") {
+        return items;
+    }
+    for embed in &m.embeds {
+        let Some(still) = embed.still() else { continue };
+        let Some(url) = still
+            .proxy_url
+            .as_deref()
+            .filter(|u| !u.is_empty())
+            .or(still.url.as_deref())
+        else {
+            continue;
+        };
+        let moving = (embed.kind == crate::discord::model::EmbedKind::Gifv)
+            .then(|| chat::render::gif_url(embed))
+            .flatten()
+            .map(|url| MediaKey::Gif { url })
+            .filter(|key| !matches!(media.state(key), chat::media::MediaState::Failed));
+        let key = moving.unwrap_or_else(|| MediaKey::EmbedImage { url: url.into() });
+        let target = embed.url.as_deref().unwrap_or(url);
+        items.push(Item {
+            label: embed.title.as_deref().unwrap_or("Preview"),
+            dimensions: (still.width, still.height),
+            key: Some(key),
+            open: Some((target, ExternalKind::Link)),
+        });
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

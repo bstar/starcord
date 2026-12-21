@@ -934,30 +934,18 @@ impl Dock {
             let last = messages
                 .get(i + 1)
                 .is_none_or(|next| next.author.id != m.author.id);
-            for a in m.attachments.iter().rev() {
-                let image = a.is_image() && !a.filename.starts_with("SPOILER_") && app.pictures();
-                let (aw, ah) = if image {
-                    let (x, y) = (
-                        a.width.unwrap_or(240).max(1) as f32,
-                        a.height.unwrap_or(160).max(1) as f32,
-                    );
-                    let scale = (f32::from(max.min(264)) / x).min(220. / y).min(1.);
-                    (((x * scale) as u16).max(8), ((y * scale) as u16).max(8))
-                } else {
-                    (max.min(240), 36)
-                };
+            for item in art::items(m, app.pictures(), &app.chat.media)
+                .into_iter()
+                .rev()
+            {
+                let (aw, ah) = item.size(max);
                 bottom -= i32::from(ah);
                 if bottom >= upper && bottom + i32::from(ah) <= i32::from(end) {
                     let x = if mine { w - 22 - aw } else { 22 };
                     let r = R::new(x, bottom as u16, aw, ah);
                     p.fill(r, "#2c3034", 14);
-                    p.centred(r, &a.filename, DIM, 12, false);
-                    if image {
-                        let key = MediaKey::Attachment {
-                            message: m.id,
-                            id: a.id.0,
-                            url: a.url.clone(),
-                        };
+                    p.centred(r, item.label, DIM, 12, false);
+                    if let Some(key) = item.key {
                         app.chat
                             .media
                             .want_pixels(&key, (u32::from(aw), u32::from(ah)));
@@ -968,25 +956,12 @@ impl Dock {
                             clipped: false,
                             key,
                             shape: Shape::Picture,
-                            alt: a.filename.clone(),
+                            alt: item.label.into(),
                             room: None,
                         });
                     }
-                    if !a.filename.starts_with("SPOILER_") {
-                        self.hits.push((
-                            r,
-                            Target::File(
-                                m.id,
-                                a.url.clone(),
-                                if a.is_image() {
-                                    ExternalKind::Image
-                                } else if a.is_video() {
-                                    ExternalKind::Video
-                                } else {
-                                    ExternalKind::Link
-                                },
-                            ),
-                        ));
+                    if let Some((url, kind)) = item.open {
+                        self.hits.push((r, Target::File(m.id, url.into(), kind)));
                     }
                 }
                 bottom -= 4;
