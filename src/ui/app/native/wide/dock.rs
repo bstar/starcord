@@ -427,9 +427,9 @@ impl Native {
         places.sort_by_key(|place| {
             if place.rect.y < 128 {
                 0
-            } else if place.rect.y >= d.list_y {
+            } else if place.rect.y < d.list_y && place.rect.width > 32 {
                 1
-            } else if place.rect.width > 32 {
+            } else if place.rect.y >= d.list_y {
                 2
             } else {
                 3
@@ -462,17 +462,19 @@ impl Native {
         if let Component::Surface { rect, .. } = &mut scene.components[0] {
             *rect = source;
         }
-        let cap = (usize::from(v.columns) * usize::from(v.rows) - 1).min(15);
+        // CORE allows 16 placements including the surface, but only eight
+        // distinct preview IDs. Repeated icons can share a preview.
+        let placement_cap = (usize::from(v.columns) * usize::from(v.rows) - 1).min(15);
         let shown = self.media(
             &mut scene.components,
             &places,
             &|_| source,
             &mut HashSet::new(),
             &mut 6_000_000,
-            cap,
+            placement_cap.min(8),
         );
-        scene.components.truncate(cap + 1);
-        for (i, index) in shown.into_iter().take(cap).enumerate() {
+        scene.components.truncate(placement_cap + 1);
+        for (i, index) in shown.into_iter().take(placement_cap).enumerate() {
             let r = places[index].rect;
             let slot = Cells {
                 x: (i as u16 + 1) % v.columns,

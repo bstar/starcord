@@ -339,7 +339,7 @@ impl Native {
                 }
                 _ => continue,
             };
-            visible.insert(place.key.clone());
+            let first = visible.insert(place.key.clone());
             let id = format!(
                 "cord-{:x}",
                 starcore::graphics::ImageId::of(&(
@@ -358,14 +358,18 @@ impl Native {
                     ready: None,
                 })
             });
-            for ready in slot.encoder.output.try_iter() {
-                if ready.0 == slot.pending {
-                    slot.ready = Some(ready);
+            // Freeze the frame per key so an encoder finishing mid-scene
+            // cannot spend two preview IDs on the same animated avatar.
+            if first {
+                for ready in slot.encoder.output.try_iter() {
+                    if ready.0 == slot.pending {
+                        slot.ready = Some(ready);
+                    }
                 }
-            }
-            if slot.pending != id {
-                slot.encoder.request(id.clone(), image.clone());
-                slot.pending = id;
+                if slot.pending != id {
+                    slot.encoder.request(id.clone(), image.clone());
+                    slot.pending = id;
+                }
             }
             if let Some((id, png)) = &slot.ready {
                 if png.len() > *budget {
@@ -1128,6 +1132,53 @@ mod tests {
             serde_json::from_slice::<Vec<ChannelId>>(&std::fs::read(&path).unwrap()).unwrap(),
             Vec::<ChannelId>::new()
         );
+    }
+
+    #[test]
+    fn dock_rasterizes_a_dm_with_more_than_eight_photos() {
+        let (native, mut idle) = loaded();
+        let mut n = native.with_dock(true);
+        let channel = ChannelId(400000000000000001);
+        n.app.open_channel(channel);
+        idle.pump();
+        n.tick();
+        let photos: Vec<_> = (0..12)
+            .map(|i| {
+                serde_json::json!({
+                    "id": (600000000000000010u64+i).to_string(),
+                    "filename":"harbour.png", "url": format!("https://cdn.invalid/{i}/harbour.png"),
+                    "width":96,"height":50,"content_type":"image/png","size":1234
+                })
+            })
+            .collect();
+        let message = serde_json::from_value(serde_json::json!({
+            "id":"500000000000000091", "channel_id":channel.0.to_string(),
+            "author":{"id":"100000000000000002","username":"Alex"},
+            "content":"Photo collection","attachments":photos
+        }))
+        .unwrap();
+        idle.state()
+            .write()
+            .unwrap()
+            .messages_mut(channel)
+            .replace(vec![message], true);
+        let v = sized(729, 2124);
+        for _ in 0..5 {
+            n.scene(v);
+            idle.pump();
+            n.tick();
+        }
+        let scene = n.preview(v);
+        starcore::terminal_graphics::renderer::render_reference(&scene).unwrap();
+        let ids: HashSet<_> = scene
+            .components
+            .iter()
+            .filter_map(|c| match c {
+                Component::Image { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids.len(), 8);
     }
 
     #[test]
