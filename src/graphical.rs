@@ -43,7 +43,12 @@ pub fn run() -> Result<()> {
                 }
             }
             let _cleanup = Cleanup(context);
-            session::serve(&root, name, controller(launch.replay)?)
+            let native = controller(launch.replay)?.with_dock(launch.dock);
+            if launch.dock {
+                session::serve_exclusive(&root, name, native)
+            } else {
+                session::serve(&root, name, native)
+            }
         }
         Some("--graphical-relay") => {
             let name = args.get(1).context("Missing graphical session name")?;
@@ -89,8 +94,23 @@ pub fn run() -> Result<()> {
                 .as_millis();
             let name = format!("cord-{:x}-{stamp:x}", std::process::id());
             let context = context_path(&root, &name)?;
-            starcore::fs::write_private(&context, &serde_json::to_vec(&LaunchContext { replay })?)?;
-            let result = frontend(&root, &name, false, options.graphical);
+            starcore::fs::write_private(
+                &context,
+                &serde_json::to_vec(&LaunchContext {
+                    replay,
+                    dock: options.dock,
+                })?,
+            )?;
+            let result = if options.dock {
+                use std::os::unix::process::CommandExt;
+                Err(std::process::Command::new("starport")
+                    .args(["cord", "--session", &name])
+                    .env("STARCORD_CONTROLLER", std::env::current_exe()?)
+                    .exec())
+                .context("starting STAR/PORT")
+            } else {
+                frontend(&root, &name, false, options.graphical)
+            };
             if !session::socket_path(&root, &name)?.exists() {
                 let _ = std::fs::remove_file(context);
             }
@@ -101,6 +121,8 @@ pub fn run() -> Result<()> {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct LaunchContext {
+    #[serde(default)]
+    dock: bool,
     replay: Option<PathBuf>,
 }
 
@@ -221,7 +243,7 @@ fn controller(replay: Option<PathBuf>) -> Result<Native> {
 }
 
 /// A deterministic preview never loads credentials, starts Discord or saves a session.
-pub fn render(replay: &Path, output: &Path) -> Result<()> {
+pub fn render(replay: &Path, output: &Path, dock: bool) -> Result<()> {
     let fixture = fake::Session::read(replay)?;
     let (core, mut idle) = fake::loaded(&fixture, 1_000);
     let preview_channel = {
@@ -256,13 +278,22 @@ pub fn render(replay: &Path, output: &Path) -> Result<()> {
         app.layout
             .focus_set(crate::ui::panels::ModuleId::Conversation);
     }
-    let mut native = Native::new(app);
+    let mut native = Native::new(app).with_dock(dock);
+    let viewport = if dock {
+        Viewport {
+            width: 729,
+            height: 2124,
+            ..Viewport::default()
+        }
+    } else {
+        Viewport::default()
+    };
     for _ in 0..3 {
-        native.scene(Viewport::default());
+        native.scene(viewport);
         idle.pump();
         native.tick();
     }
-    let scene = native.scene(Viewport::default());
+    let scene = native.preview(viewport);
     starcore::terminal_graphics::renderer::render_reference(&scene)?.save(output)?;
     Ok(())
 }

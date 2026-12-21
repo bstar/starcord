@@ -1250,6 +1250,13 @@ impl App {
         if self.focused_since.elapsed() < READ_AFTER {
             return;
         }
+        #[cfg(all(feature = "native", unix))]
+        if let Some(reading) = self.native_paint.as_ref().and_then(|p| p.dock_reading) {
+            if reading {
+                self.mark_read();
+            }
+            return;
+        }
         if !self.chat.at_bottom() {
             return;
         }

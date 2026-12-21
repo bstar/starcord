@@ -1769,7 +1769,7 @@ fn human_size(bytes: u64) -> String {
 
 /// What a system message says, in this client's words rather than Discord's
 /// templated ones.
-fn system_text(msg: &Message) -> String {
+pub(crate) fn system_text(msg: &Message) -> String {
     use crate::discord::model::MessageKind;
     let who = msg.author_name();
     match msg.kind {

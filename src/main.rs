@@ -36,7 +36,8 @@ fn main() -> Result<()> {
     }
     let cli = cli::Cli::parse();
     anyhow::ensure!(
-        cli.command.is_none() || (!cli.graphical && !cli.cells && cli.render.is_none()),
+        cli.command.is_none()
+            || (!cli.dock && !cli.graphical && !cli.cells && cli.render.is_none()),
         "Presentation options apply to the client, not probe"
     );
 
@@ -45,11 +46,11 @@ fn main() -> Result<()> {
     // whatever the writer thread had buffered.
     let _log = logging::init(&PATHS, cli.verbose)?;
 
-    if cli.graphical || cli.render.is_some() {
+    if cli.dock || cli.graphical || cli.render.is_some() {
         #[cfg(all(feature = "native", unix))]
         {
             return match cli.render {
-                Some(output) => graphical::render(cli.replay.as_ref().unwrap(), &output),
+                Some(output) => graphical::render(cli.replay.as_ref().unwrap(), &output, cli.dock),
                 None => graphical::run(),
             };
         }

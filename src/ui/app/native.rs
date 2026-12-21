@@ -35,6 +35,7 @@ mod wide;
 #[derive(Default)]
 pub(super) struct Paint {
     pub native: bool,
+    pub dock_reading: Option<bool>,
     pub base: Option<Buffer>,
     pub pictures: Vec<Placement>,
     pub overlay_pictures: Vec<Placement>,
@@ -53,6 +54,7 @@ struct ImageSlot {
 }
 
 pub struct Native {
+    dock: Option<wide::dock::Dock>,
     app: App,
     cells: bool,
     native_skins: bool,
@@ -101,6 +103,7 @@ impl Native {
         app.native_paint = Some(Paint::default());
         Self {
             app,
+            dock: None,
             cells: false,
             native_skins: true,
             style,
@@ -122,6 +125,25 @@ impl Native {
             over_map: None,
             over_area: Rect::default(),
             layers: HashMap::new(),
+        }
+    }
+
+    pub fn with_dock(mut self, enabled: bool) -> Self {
+        self.dock = enabled.then(Default::default);
+        self
+    }
+
+    /// Offline exporters have no frame clock to poll the thumbnail workers.
+    pub fn preview(&mut self, viewport: Viewport) -> Scene {
+        let start = Instant::now();
+        loop {
+            let scene = self.scene(viewport);
+            if self.images.values().all(|slot| slot.ready.is_some())
+                || start.elapsed() >= std::time::Duration::from_secs(2)
+            {
+                return scene;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
 
@@ -383,6 +405,10 @@ impl Native {
 impl Controller for Native {
     fn tick(&mut self) {
         self.app.last_frame = Instant::now();
+        if let Some(dock) = &self.dock {
+            self.app.native_paint.as_mut().unwrap().dock_reading =
+                Some(dock.reading() && !self.app.over.open());
+        }
         self.app.tick();
     }
     fn frame_interval(&self) -> std::time::Duration {
@@ -399,6 +425,9 @@ impl Controller for Native {
         self.app.set_terminal_focus(true);
     }
     fn detached(&mut self) {
+        if self.dock.is_some() {
+            self.app.quit = true;
+        }
         self.app.set_terminal_focus(false);
         self.app.layout.drag = None;
     }
@@ -409,7 +438,7 @@ impl Controller for Native {
             .unwrap_or(!capabilities.native_surfaces);
     }
     fn supports_presentation_switch(&self) -> bool {
-        true
+        self.dock.is_none()
     }
     fn effects(&mut self) -> Vec<ServerMessage> {
         if std::mem::take(&mut self.toggle_presentation) {
@@ -444,8 +473,14 @@ impl Controller for Native {
         if self.style.palette != palette {
             self.style = Visual::new(palette);
         }
+        if self.dock.is_some() {
+            self.cells = false;
+            if self.app.login.is_none() && !self.app.over.open() {
+                return self.dock_scene(viewport);
+            }
+        }
         self.wide = false;
-        if !self.cells && !self.stacked {
+        if self.dock.is_none() && !self.cells && !self.stacked {
             if let Some(scene) = self.wide_scene(viewport) {
                 self.wide = true;
                 self.hits.clear();
@@ -456,7 +491,7 @@ impl Controller for Native {
         self.layers.clear();
         // CORE's native text uses physical pixels rather than terminal font
         // metrics. Reuse the same pane solver on a matching content grid.
-        let viewport = if self.cells {
+        let viewport = if self.cells || self.dock.is_some() {
             viewport
         } else {
             native_viewport(viewport)
@@ -623,10 +658,17 @@ impl Controller for Native {
     }
 
     fn input(&mut self, input: Input) {
+        if self.dock.is_some()
+            && self.app.login.is_none()
+            && !self.app.over.open()
+            && self.dock_input(&input)
+        {
+            return;
+        }
         match input {
             Input::Key { code, modifiers } => {
                 self.app.set_terminal_focus(true);
-                if code == "f:9" && modifiers == 0 {
+                if code == "f:9" && modifiers == 0 && self.dock.is_none() {
                     self.toggle_presentation = true;
                     return;
                 }
@@ -995,6 +1037,61 @@ mod tests {
             serde_json::to_vec(scene).unwrap().len()
                 < starcore::terminal_graphics::protocol::MAX_MESSAGE
         );
+    }
+
+    #[test]
+    fn dock_uses_native_surfaces_at_both_widths_and_closes_on_detach() {
+        for (width, height) in [(320, 640), (729, 2124), (1280, 800)] {
+            let (native, mut idle) = loaded();
+            let mut n = native.with_dock(true);
+            let v = sized(width, height);
+            for _ in 0..4 {
+                n.scene(v);
+                idle.pump();
+                n.tick();
+            }
+            let scene = n.preview(v);
+            if height == 2124 {
+                assert!(scene
+                    .components
+                    .iter()
+                    .any(|c| matches!(c, Component::Image { .. })));
+            }
+            assert_eq!(scene.viewport, v);
+            assert_bounded(&scene);
+            assert!(
+                matches!(&scene.components[0],Component::Surface{surface,..} if surface.cell_size.is_none() && surface.width==width as u16-16)
+            );
+            if let Some(dir) = std::env::var_os("STARCORD_DOCK_PREVIEW") {
+                starcore::terminal_graphics::renderer::render_reference(&scene)
+                    .unwrap()
+                    .save(
+                        std::path::PathBuf::from(dir)
+                            .join(format!("starcord-dock-{width}x{height}.png")),
+                    )
+                    .unwrap();
+            }
+            let y = height - 40 - (height / 3).clamp(112, 264);
+            press(&mut n, 30, y + 45);
+            n.input(Input::Paste {
+                text: "fictional".into(),
+            });
+            n.scene(v);
+            assert!(n.app.composer.is_empty());
+            assert!(!n.dock.as_ref().unwrap().reading());
+            press(&mut n, 30, y + 10);
+            n.scene(v);
+            press(&mut n, 90, height - 40 - 32 - 40);
+            n.input(Input::Paste {
+                text: "draft".into(),
+            });
+            assert_eq!(n.app.composer.text(), "draft");
+            n.detached();
+            assert!(n.closed());
+        }
+        let (mut n, _idle) = loaded();
+        n.detached();
+        assert!(!n.closed());
     }
 
     #[test]

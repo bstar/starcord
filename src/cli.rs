@@ -38,6 +38,10 @@ pub struct Cli {
     #[arg(long)]
     pub graphical: bool,
 
+    /// Open the Thread First Wayland panel through STAR/PORT.
+    #[arg(long, conflicts_with_all = ["graphical", "cells"])]
+    pub dock: bool,
+
     /// Use the original terminal cell interface for this launch.
     #[arg(long, conflicts_with_all = ["graphical", "render"])]
     pub cells: bool,

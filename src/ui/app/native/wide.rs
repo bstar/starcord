@@ -1834,3 +1834,4 @@ fn mount(scene: &mut Scene, visual: &Visual, surface: Surface, at: R, density: u
         placement.source = source;
     }
 }
+pub(in crate::ui::app::native) mod dock;
