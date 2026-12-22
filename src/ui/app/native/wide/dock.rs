@@ -41,7 +41,7 @@ enum Target {
     Up,
     Down,
     Message(MessageId),
-    Video(MessageId, String, bool),
+    Video(MessageId, String, video::Action),
     File(MessageId, String, ExternalKind),
     Drop(usize),
 }
@@ -164,7 +164,7 @@ impl Dock {
                 app.focus_module(ModuleId::Conversation);
                 app.chat.select(id);
             }
-            Video(id, url, large) => self.video.click(app, id, url, large),
+            Video(id, url, action) => self.video.click(app, id, url, action),
             File(id, url, kind) => app.attachment_clicked(id, url, kind, true),
             Drop(i) => app.composer.drop_attachment(i),
         }
@@ -322,15 +322,17 @@ impl Native {
                         d.selection.motion(x, y, action == "up", app, &d.measured);
                         if let Some((id, url)) = d.selection.link.take() {
                             let target = d.hits.iter().find_map(|(_, t)| match t {
-                                Target::Video(m, u, false) if *m == id && *u == url => {
+                                Target::Video(m, u, video::Action::Card)
+                                    if *m == id && *u == url =>
+                                {
                                     Some(u.clone())
                                 }
                                 _ => None,
                             });
                             if let Some(target) = target {
-                                d.video.click(app, id, target, false)
+                                d.video.click(app, id, target, video::Action::Play)
                             } else if video::tiktok(&url) {
-                                d.video.click(app, id, url, true)
+                                d.video.click(app, id, url, video::Action::Window)
                             } else {
                                 app.open_elsewhere(url, ExternalKind::Link)
                             }

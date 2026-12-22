@@ -211,6 +211,13 @@ impl Player {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Card,
+    Play,
+    Window,
+}
+
 #[derive(Default)]
 pub(super) struct Video {
     active: Option<(MessageId, String)>,
@@ -221,12 +228,14 @@ pub(super) struct Video {
     last_click: Option<Instant>,
 }
 impl Video {
-    pub(super) fn click(&mut self, app: &App, id: MessageId, url: String, large: bool) {
+    pub(super) fn click(&mut self, app: &App, id: MessageId, url: String, action: Action) {
+        let large = action == Action::Window;
         if app.remote {
             return;
         }
         let same = self.matches(id, &url);
         if same
+            && action == Action::Card
             && self
                 .last_click
                 .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
@@ -237,14 +246,16 @@ impl Video {
         self.last_click = Some(Instant::now());
         if same {
             if let Some(p) = self.player.as_mut() {
-                let result = if p.large != large {
-                    p.output(large)
-                } else if large {
-                    return;
-                } else {
-                    p.paused = !p.paused;
-                    p.send(json!(["set_property", "pause", p.paused]))
-                };
+                // The two buttons always play at their named destination.
+                // Only the picture toggles pause.
+                let pause = action == Action::Card && !p.large && !p.paused;
+                let result = (|| -> io::Result<()> {
+                    if p.large != large {
+                        p.output(large)?;
+                    }
+                    p.paused = pause;
+                    p.send(json!(["set_property", "pause", pause]))
+                })();
                 if result.is_err() {
                     self.player = None
                 }
@@ -319,16 +330,7 @@ impl Video {
         if active {
             self.slot = Some(R::new(r.x + 8, r.y + 8, r.width, r.height))
         }
-        let label = match (active, self.player.as_ref()) {
-            (false, _) => "Play",
-            (true, None) => "Retry",
-            (_, Some(v)) if v.large => "Inline",
-            (_, Some(v)) if v.paused => "Resume",
-            (_, Some(v)) if !v.ready => "Loading",
-            _ => "Pause",
-        };
         let failed = active && self.player.is_none();
-        let right = if failed { "Browser" } else { "Larger" };
         let bar = controls::bar(r);
         let [a, b] = controls::buttons(bar);
         let at = self
@@ -337,12 +339,8 @@ impl Video {
         let hovered = at.is_some_and(|(x, y)| r.contains(x, y));
         // The entire card plays. Only a visible secondary action can
         // override it, so a first tap cannot open a hidden pop-out.
-        let play = Target::Video(id, url.into(), false);
-        let expand = if failed {
-            Target::File(id, url.into(), ExternalKind::Link)
-        } else {
-            Target::Video(id, url.into(), true)
-        };
+        let play = Target::Video(id, url.into(), Action::Play);
+        let expand = Target::Video(id, url.into(), Action::Window);
         if failed {
             p.fill(r, PANEL, 12);
             if r.height > 80 {
@@ -355,14 +353,14 @@ impl Video {
                 );
             }
         }
-        hits.push((r, play.clone()));
+        hits.push((r, Target::Video(id, url.into(), Action::Card)));
         if hovered || failed {
             let mut layer = (!failed).then(|| Pen::new(bar.width, bar.height, "#191a20"));
             let (canvas, x, y) = match layer.as_mut() {
                 Some(layer) => (layer, 0, 0),
                 None => (p, bar.x, bar.y),
             };
-            for (rect, text, target) in [(a, label, &play), (b, right, &expand)] {
+            for (rect, text, target) in [(a, "Play", &play), (b, "Larger", &expand)] {
                 let hot = at.is_some_and(|(x, y)| rect.contains(x, y));
                 controls::draw(
                     canvas,
@@ -376,6 +374,7 @@ impl Video {
             if let Some(layer) = layer {
                 self.overlay = Some((R::new(bar.x + 8, bar.y + 8, bar.width, bar.height), layer.s));
             }
+            hits.push((a, play));
             hits.push((b, expand));
         }
         failed || (active && self.image().is_some())
@@ -411,8 +410,36 @@ mod tests {
                 .rev()
                 .find(|(r, _)| r.contains(182, 292))
                 .unwrap();
-            assert!(matches!(action.1, Target::Video(_,_,large) if large==hovered));
+            assert!(
+                matches!(action.1,Target::Video(_,_,kind) if kind==if hovered {Action::Window}else{Action::Card})
+            );
         }
+    }
+
+    #[test]
+    fn failed_video_keeps_both_playback_destinations() {
+        let mut video = Video::default();
+        let mut pen = Pen::new(320, 640, BG);
+        let mut hits = Vec::new();
+        let id = MessageId(42);
+        let link = "https://example.invalid/movie";
+        video.active = Some((id, link.into()));
+        video.controls(
+            &mut pen,
+            &mut hits,
+            id,
+            link,
+            R::new(22, 100, 220, 220),
+            None,
+        );
+        assert!(matches!(
+            hits.as_slice(),
+            [
+                (_, Target::Video(_, _, Action::Card)),
+                (_, Target::Video(_, _, Action::Play)),
+                (_, Target::Video(_, _, Action::Window))
+            ]
+        ));
     }
 
     #[test]

@@ -62,26 +62,6 @@ pub(super) fn icon(p: &mut Pen, x: u16, y: u16, label: &str, ink: &str) {
                 }
             }
         }
-        "Pause" => {
-            line(1, 0, 3, 12);
-            line(8, 0, 3, 12);
-        }
-        "Inline" => {
-            p.ring(R::new(x, y + 1, 13, 10), ink, 0);
-            p.fill(R::new(x + 6, y + 5, 5, 4), ink, 0);
-        }
-        "Loading" => {
-            for dx in [0, 5, 10] {
-                line(dx, 5, 2, 2)
-            }
-        }
-        "Browser" => {
-            line(3, 0, 9, 2);
-            line(10, 0, 2, 9);
-            for i in 0..9 {
-                line(i, 9 - i, 3, 2)
-            }
-        }
         _ => {
             for i in 0..10 {
                 let inset = (i + 1) / 2;
