@@ -11,14 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn tiktok(link: &str) -> bool {
-    url::Url::parse(link).is_ok_and(|u| {
-        u.scheme() == "https"
-            && u.domain()
-                .is_some_and(|d| d == "tiktok.com" || d.ends_with(".tiktok.com"))
-    })
-}
-
 fn frame(mut input: impl Read) -> io::Result<String> {
     let mut png = vec![0; 8];
     input.read_exact(&mut png)?;
@@ -277,7 +269,7 @@ impl Video {
             if !url::Url::parse(&url).is_ok_and(|u| u.scheme() == "https" && u.has_host()) {
                 return;
             }
-            if tiktok(&url) {
+            if timeline::site(&url).is_some() {
                 format!("ytdl://{url}")
             } else {
                 url
@@ -443,24 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn only_https_tiktok_hosts_use_the_site_extractor() {
-        for url in [
-            "https://vm.tiktok.com/example",
-            "https://tiktok.com/@example/video/1",
-        ] {
-            assert!(tiktok(url));
-        }
-        for url in [
-            "https://tiktok.com.invalid/",
-            "https://tiktok.com@example.invalid/",
-            "http://tiktok.com/",
-            "file:///example",
-        ] {
-            assert!(!tiktok(url));
-        }
-    }
-
-    #[test]
     fn frame_reader_consumes_one_png_and_rejects_oversized_chunks() {
         let sample = include_bytes!("../../../../../../testdata/media/harbour.png");
         let pair = [sample.as_slice(), sample.as_slice()].concat();
@@ -484,16 +458,14 @@ mod tests {
         .unwrap();
         let media = chat::media::MediaStore::new();
         for _ in 0..2 {
-            let items = art::items(&message, true, &media);
-            assert_eq!(items.len(), 1);
-            assert_eq!(items[0].open, Some((url, ExternalKind::Video)));
-            let item = &items[0];
-            assert_eq!(item.video_size(120, 180, true), (120, 180));
-            assert_eq!(item.video_size(460, 500, false), (188, 220));
-            assert_eq!(item.video_size(460, 500, true), (203, 360));
+            let posts = timeline::shares(&message, true);
+            assert_eq!(posts.posts.len(), 1);
+            assert!(posts.posts[0].playable);
+            assert_eq!(posts.posts[0].url, url);
+            assert!(art::items(&message, true, &media).is_empty());
             message.embeds.clear();
         }
         message.content = format!("||{url}||");
-        assert!(art::items(&message, true, &media).is_empty());
+        assert!(timeline::shares(&message, true).posts.is_empty());
     }
 }

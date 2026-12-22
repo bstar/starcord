@@ -208,6 +208,9 @@ impl Selection {
             );
         }
     }
+    pub(super) fn popup_open(&self) -> bool {
+        self.popup.is_some()
+    }
     pub(super) fn dismiss(&mut self) -> bool {
         self.popup.take().is_some()
     }
@@ -219,6 +222,14 @@ impl Dock {
             Source::Draft => app.composer.input.text(),
             Source::Bubble(id) => {
                 let Some(b) = self.measured.get(&id) else {
+                    if whole {
+                        self.selection.clipboard = app
+                            .nav
+                            .channel
+                            .and_then(|ch| app.core.state().message(ch, id))
+                            .map(|m| m.content.clone())
+                            .filter(|s| !s.is_empty());
+                    }
                     return;
                 };
                 if whole && !b.message.content.is_empty() {

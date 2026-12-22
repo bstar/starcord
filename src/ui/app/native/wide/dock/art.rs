@@ -120,11 +120,12 @@ pub(super) fn items<'a>(
     }
     for embed in &m.embeds {
         let page = embed.url.as_deref();
+        if page.and_then(timeline::site).is_some() {
+            continue;
+        }
         let video = embed.video.as_ref();
         let direct = video.and_then(|v| v.proxy_url.as_deref().or(v.url.as_deref()));
-        let target = if page.is_some_and(video::tiktok) {
-            page
-        } else if embed.kind == crate::discord::model::EmbedKind::Video
+        let target = if embed.kind == crate::discord::model::EmbedKind::Video
             || (video.is_some() && !embed.is_playable())
         {
             direct
@@ -156,11 +157,7 @@ pub(super) fn items<'a>(
                 label: embed.title.as_deref().unwrap_or("Video"),
                 key,
                 open: Some((target, ExternalKind::Video)),
-                dimensions: if size.is_none() && video::tiktok(target) {
-                    (Some(9), Some(16))
-                } else {
-                    (size.and_then(|s| s.width), size.and_then(|s| s.height))
-                },
+                dimensions: (size.and_then(|s| s.width), size.and_then(|s| s.height)),
             });
             continue;
         }
@@ -186,24 +183,6 @@ pub(super) fn items<'a>(
             key: Some(key),
             open: Some((target, ExternalKind::Link)),
         });
-    }
-    for link in m
-        .content
-        .split_whitespace()
-        .map(|w| w.trim_matches(['<', '>', ',', '.']))
-        .filter(|w| video::tiktok(w))
-    {
-        if !items
-            .iter()
-            .any(|item| item.open == Some((link, ExternalKind::Video)))
-        {
-            items.push(Item {
-                label: "TikTok",
-                key: None,
-                open: Some((link, ExternalKind::Video)),
-                dimensions: (Some(9), Some(16)),
-            });
-        }
     }
     items
 }

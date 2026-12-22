@@ -3,6 +3,7 @@
 mod art;
 mod controls;
 mod selection;
+mod timeline;
 mod video;
 use selection::Source;
 mod subscriptions;
@@ -331,7 +332,10 @@ impl Native {
                             });
                             if let Some(target) = target {
                                 d.video.click(app, id, target, video::Action::Play)
-                            } else if video::tiktok(&url) {
+                            } else if matches!(
+                                timeline::site(&url),
+                                Some(timeline::Site::TikTok | timeline::Site::YouTube)
+                            ) {
                                 d.video.click(app, id, url, video::Action::Window)
                             } else {
                                 app.open_elsewhere(url, ExternalKind::Link)
@@ -397,7 +401,11 @@ impl Native {
                             }
                         } else if *button == 1 && t == Target::Compose {
                             d.selection.context(Source::Draft, x, y, v);
-                        } else if let (1, Target::Message(id)) = (*button, &t) {
+                        } else if let (
+                            1,
+                            Target::Message(id) | Target::Video(id, ..) | Target::File(id, ..),
+                        ) = (*button, &t)
+                        {
                             d.selection.context(Source::Bubble(*id), x, y, v);
                         } else if let (1, Target::Channel(id)) = (*button, &t) {
                             if app
@@ -516,15 +524,18 @@ impl Native {
         // CORE allows 16 placements including the surface, but only eight
         // distinct preview IDs. Repeated icons can share a preview.
         let placement_cap = (usize::from(v.columns) * usize::from(v.rows) - 1).min(15);
+        let popup = d.selection.popup_open();
         let video = d
             .video
             .image()
+            .filter(|_| !popup)
             .filter(|_| placement_cap > 0)
             .map(|(r, png)| (r, png.clone()));
         let overlay = d
             .video
             .overlay
             .take()
+            .filter(|_| !popup)
             .filter(|_| placement_cap > usize::from(video.is_some()));
         let image_slots = placement_cap - usize::from(overlay.is_some());
         let reserved = usize::from(video.is_some());
@@ -1070,12 +1081,112 @@ impl Dock {
         let live: HashSet<_> = messages.iter().map(|m| m.id).collect();
         self.measured.retain(|id, _| live.contains(id));
         let mut shift = 0;
-        for (i, m) in messages.iter().enumerate().rev() {
+        let mut rail_below: Option<u16> = None;
+        let entries = timeline::aggregate(&messages, app.pictures(), &app.tz);
+        for (i, (m, entry)) in messages.iter().zip(entries).enumerate().rev() {
             let mine = me == Some(m.author.id);
             let first = i == 0 || messages[i - 1].author.id != m.author.id;
             let last = messages
                 .get(i + 1)
                 .is_none_or(|next| next.author.id != m.author.id);
+            let shares = entry.shares;
+            let only_links = shares.only_links;
+            for post in shares.posts.into_iter().rev() {
+                let available = (i32::from(end) - upper - 10).clamp(36, 360);
+                let playing = self.video.inline(m.id, post.url);
+                let normal = available.min(if w < 365 { 124 } else { 140 });
+                let height = if playing {
+                    (bottom - upper).clamp(normal, available)
+                } else {
+                    normal
+                };
+                let width = (w - 62).min(432);
+                let x = if mine { w - 22 - width } else { 40 };
+                let base = bottom;
+                bottom -= height;
+                if self.reveal == Some(m.id) && only_links {
+                    if bottom < upper {
+                        shift = upper - bottom
+                    } else if base > i32::from(end) {
+                        shift = i32::from(end) - base
+                    }
+                }
+                let dot_y = bottom + 10;
+                let rail = x - 14;
+                if let Some(next) = rail_below {
+                    let start = dot_y.max(upper) as u16;
+                    if start < next {
+                        p.fill(R::new(rail, start, 1, next - start), "#514762", 0);
+                    }
+                }
+                rail_below = (dot_y >= upper).then_some(dot_y.min(i32::from(end)) as u16);
+                let top = bottom.max(upper);
+                let visible = base.min(i32::from(end)) - top;
+                if visible >= 48 {
+                    let time = m
+                        .timestamp
+                        .map(|t| t.to_zoned(app.tz.clone()).strftime("%H:%M").to_string())
+                        .unwrap_or_default();
+                    let r = R::new(x, top as u16, width, visible as u16);
+                    p.fill(R::new(rail - 3, r.y + 7, 7, 7), LILAC, 4);
+                    if only_links {
+                        if let Some(reaction) = m.reactions.first() {
+                            right(
+                                p,
+                                r.x + r.width,
+                                r.y + 2,
+                                &format!(
+                                    "{} {}",
+                                    reaction.emoji.name.as_deref().unwrap_or("♥"),
+                                    reaction.count
+                                ),
+                                LILAC,
+                            );
+                        }
+                    }
+                    let art = if playing {
+                        p.fill(r, PANEL, 8);
+                        r
+                    } else {
+                        timeline::metadata(p, r, &post, &time)
+                    };
+                    let covered = if post.playable {
+                        self.video.controls(
+                            p,
+                            &mut self.hits,
+                            m.id,
+                            post.url,
+                            r,
+                            self.pressed.as_ref().map(|v| &v.2),
+                        )
+                    } else {
+                        self.hits
+                            .push((r, Target::File(m.id, post.url.into(), ExternalKind::Link)));
+                        false
+                    };
+                    if !covered {
+                        if let Some(key) = post.key {
+                            app.chat
+                                .media
+                                .want_pixels(&key, (u32::from(art.width), u32::from(art.height)));
+                            let rect = Rect::new(art.x + 8, art.y + 8, art.width, art.height);
+                            places.push(Placement {
+                                rect,
+                                clip: rect,
+                                clipped: false,
+                                key,
+                                shape: Shape::Picture,
+                                alt: post.title.into(),
+                                room: None,
+                            });
+                        }
+                    }
+                }
+                bottom -= 14;
+            }
+            if !entry.continues {
+                rail_below = None;
+            }
             for item in art::items(m, app.pictures(), &app.chat.media)
                 .into_iter()
                 .rev()
@@ -1152,7 +1263,7 @@ impl Dock {
                 }
                 bottom -= if video.is_some() { 8 } else { 4 };
             }
-            if !m.content.is_empty() || m.attachments.is_empty() {
+            if !only_links && (!m.content.is_empty() || m.attachments.is_empty()) {
                 let cached = self
                     .measured
                     .entry(m.id)
@@ -1282,9 +1393,14 @@ impl Dock {
                 }
             }
             if i == 0
-                || m.timestamp
-                    .zip(messages[i - 1].timestamp)
-                    .is_some_and(|(a, b)| a.as_second() - b.as_second() > 3600)
+                || (!entry.continues
+                    && m.timestamp
+                        .zip(messages[i - 1].timestamp)
+                        .is_some_and(|(a, b)| {
+                            a.as_second() - b.as_second() > 3600
+                                || a.to_zoned(app.tz.clone()).date()
+                                    != b.to_zoned(app.tz.clone()).date()
+                        }))
             {
                 bottom -= 32;
                 if bottom >= upper && bottom + 18 <= i32::from(end) {
