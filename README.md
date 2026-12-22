@@ -12,11 +12,16 @@ The graphical interface uses STAR/CORE's shared native workspace styling:
 consistent content panes, Kanagawa by default, and a clear accent on keyboard
 focus. `F9` switches to cells; `starcord --cells` opens the direct terminal UI.
 
-In `starcord --dock`, hover over a video for two playback options.
+In `starcord --dock`, consecutive TikTok, Twitter/X and YouTube shares from
+one sender appear on a timeline. A written message, reply, change of sender
+or new local day starts a new group. Right-click a post and choose **Copy
+Message** to copy the original text, including the links.
+
+Hover over a video for two playback options.
 **Play** starts or resumes inline playback. **Larger** plays the same clip
 in one mpv window. Click the video itself to pause or resume. Scrolling
 the inline card out of view or switching conversations stops playback.
-Install `mpv` on PATH for dock playback and `yt-dlp` for TikTok links.
+Install `mpv` on PATH for dock playback and `yt-dlp` for social videos.
 Playback starts only on request.
 
 [Status](docs/status.md) says how much of that is built today, area by area.
