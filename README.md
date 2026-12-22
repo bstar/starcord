@@ -12,12 +12,12 @@ The graphical interface uses STAR/CORE's shared native workspace styling:
 consistent content panes, Kanagawa by default, and a clear accent on keyboard
 focus. `F9` switches to cells; `starcord --cells` opens the direct terminal UI.
 
-In `starcord --dock`, click a video preview or **Play** to watch inline.
-**Larger** moves the same playback into one mpv window. Choose **Inline**
-to bring it back. Scrolling the inline card out of view or switching
-conversations stops playback. Install `mpv` on PATH for dock playback and
-`yt-dlp` for TikTok links. If extraction fails, **Retry** and **Browser**
-are available. Playback starts only on request.
+In `starcord --dock`, hover over a video for two playback options.
+**Play** starts or resumes inline playback. **Larger** plays the same clip
+in one mpv window. Click the video itself to pause or resume. Scrolling
+the inline card out of view or switching conversations stops playback.
+Install `mpv` on PATH for dock playback and `yt-dlp` for TikTok links.
+Playback starts only on request.
 
 [Status](docs/status.md) says how much of that is built today, area by area.
 
