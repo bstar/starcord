@@ -1156,7 +1156,7 @@ impl Dock {
                             &mut self.hits,
                             m.id,
                             post.url,
-                            r,
+                            (r, art),
                             self.pressed.as_ref().map(|v| &v.2),
                         )
                     } else {
@@ -1238,7 +1238,7 @@ impl Dock {
                             &mut self.hits,
                             m.id,
                             url,
-                            r,
+                            (r, r),
                             self.pressed.as_ref().map(|v| &v.2),
                         )
                     });

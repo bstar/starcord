@@ -315,7 +315,7 @@ impl Video {
         hits: &mut Vec<(R, Target)>,
         id: MessageId,
         url: &str,
-        r: R,
+        (r, preview): (R, R),
         pressed: Option<&Target>,
     ) -> bool {
         let active = self.matches(id, url);
@@ -323,7 +323,9 @@ impl Video {
             self.slot = Some(R::new(r.x + 8, r.y + 8, r.width, r.height))
         }
         let failed = active && self.player.is_none();
-        let bar = controls::bar(r);
+        // The whole row responds to the pointer, but the painted transport
+        // and its two hit regions share the preview's local coordinates.
+        let bar = controls::bar(preview);
         let [a, b] = controls::buttons(bar);
         let at = self
             .pointer
@@ -393,7 +395,7 @@ mod tests {
                 &mut hits,
                 id,
                 "https://example.invalid/movie",
-                card,
+                (card, card),
                 None,
             );
             assert_eq!(video.overlay.is_some(), hovered);
@@ -405,6 +407,35 @@ mod tests {
             assert!(
                 matches!(action.1,Target::Video(_,_,kind) if kind==if hovered {Action::Window}else{Action::Card})
             );
+        }
+    }
+
+    #[test]
+    fn timeline_toolbar_and_hits_follow_the_preview_not_the_metadata() {
+        for (width, poster) in [(142, 72), (242, 96), (432, 172), (432, 432)] {
+            let mut video = Video::default();
+            let mut pen = Pen::new(540, 640, BG);
+            let mut hits = Vec::new();
+            let row = R::new(40, 100, width, 140);
+            let preview = R::new(row.x, row.y, poster, row.height);
+            video.pointer = Some((row.x + width - 1 + 8, row.y + 28));
+            video.controls(
+                &mut pen,
+                &mut hits,
+                MessageId(42),
+                "https://example.invalid/movie",
+                (row, preview),
+                None,
+            );
+            let (overlay, _) = video.overlay.unwrap();
+            let [a, b] = controls::buttons(controls::bar(preview));
+            assert_eq!(hits[0].0, row);
+            assert_eq!(hits[1].0, a);
+            assert_eq!(hits[2].0, b);
+            assert_eq!((overlay.x, overlay.y), (a.x + 8, a.y + 8));
+            assert_eq!(overlay.width, a.width + b.width);
+            assert!(b.x + b.width <= preview.x + poster);
+            assert!((a.x - preview.x).abs_diff(preview.x + poster - b.x - b.width) <= 1);
         }
     }
 
@@ -421,7 +452,7 @@ mod tests {
             &mut hits,
             id,
             link,
-            R::new(22, 100, 220, 220),
+            (R::new(22, 100, 220, 220), R::new(22, 100, 220, 220)),
             None,
         );
         assert!(matches!(

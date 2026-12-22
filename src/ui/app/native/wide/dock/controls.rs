@@ -31,10 +31,26 @@ pub(super) fn draw(p: &mut Pen, r: R, label: &str, hover: bool, pressed: bool) {
         p.fill(r, if pressed { "#423653" } else { "#302b3c" }, 0);
         p.fill(R::new(r.x, r.y + r.height - 2, r.width, 2), LILAC, 0);
     }
-    let size = if r.width < 88 { 12 } else { 13 };
+    if r.width < 42 {
+        icon(
+            p,
+            r.x + (r.width - 12) / 2,
+            r.y + (r.height - 12) / 2,
+            label,
+            ink,
+        );
+        return;
+    }
+    let size = if r.width < 52 {
+        11
+    } else if r.width < 88 {
+        12
+    } else {
+        13
+    };
     let width = width_of(label, size, true);
     let offset = u16::from(hover && pressed);
-    if width + 30 > r.width {
+    if r.width < 66 || width + 30 > r.width {
         p.centred(r, label, ink, size, true);
         return;
     }
@@ -76,7 +92,7 @@ mod tests {
     use super::*;
     #[test]
     fn transport_never_extends_the_card_or_overlaps_targets() {
-        for width in 160..=432 {
+        for width in 72..=432 {
             for height in [36, 37, 48, 160, 220, 360] {
                 let r = R::new(22, 100, width, height);
                 let bar = bar(r);
@@ -84,7 +100,7 @@ mod tests {
                 assert!(a.x >= r.x && b.x + b.width <= r.x + width);
                 assert!(a.y >= r.y && a.y + a.height <= r.y + height);
                 assert_eq!(a.x + a.width, b.x);
-                assert!(a.width >= 74 && b.width >= 74 && a.height == 36 && b.height == 36);
+                assert!(a.width >= 30 && b.width >= 30 && a.height == 36 && b.height == 36);
             }
         }
     }
