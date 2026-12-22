@@ -519,6 +519,12 @@ impl Native {
             .image()
             .filter(|_| placement_cap > 0)
             .map(|(r, png)| (r, png.clone()));
+        let overlay = d
+            .video
+            .overlay
+            .take()
+            .filter(|_| placement_cap > usize::from(video.is_some()));
+        let image_slots = placement_cap - usize::from(overlay.is_some());
         let reserved = usize::from(video.is_some());
         let shown = self.media(
             &mut scene.components,
@@ -526,10 +532,10 @@ impl Native {
             &|_| source,
             &mut HashSet::new(),
             &mut 6_000_000,
-            placement_cap.min(8) - reserved,
+            image_slots.min(8) - reserved,
         );
-        scene.components.truncate(placement_cap + 1 - reserved);
-        for (i, index) in shown.into_iter().take(placement_cap - reserved).enumerate() {
+        scene.components.truncate(image_slots + 1 - reserved);
+        for (i, index) in shown.into_iter().take(image_slots - reserved).enumerate() {
             let r = places[index].rect;
             let slot = Cells {
                 x: (i as u16 + 1) % v.columns,
@@ -560,6 +566,22 @@ impl Native {
                 scale: ImageScale::Smooth,
                 zoom: 100,
             });
+            scene
+                .placements
+                .push(starcore::terminal_graphics::placement::Placement::new(
+                    rect, target,
+                ));
+        }
+        // A single native surface sits above both thumbnails and playing
+        // frames. Hovering never consumes another preview ID or re-encodes art.
+        if let Some((target, surface)) = overlay {
+            let i = scene.components.len() as u16;
+            let rect = Cells {
+                x: i % v.columns,
+                y: i / v.columns,
+                ..source
+            };
+            scene.components.push(Component::Surface { rect, surface });
             scene
                 .placements
                 .push(starcore::terminal_graphics::placement::Placement::new(
@@ -1057,14 +1079,15 @@ impl Dock {
                 .rev()
             {
                 let video = item.open.filter(|(_, kind)| *kind == ExternalKind::Video);
+                if video.is_some() && i + 1 < messages.len() && !last {
+                    bottom -= 10;
+                }
                 let base = bottom;
                 let (aw, ah) = if let Some((url, _)) = video {
-                    bottom -= i32::from(controls::HEIGHT);
                     // Grow upwards from the controls without pushing an older
                     // card out of the visible thread when playback starts.
                     let playing = self.video.inline(m.id, url);
-                    let height =
-                        (i32::from(end) - upper - i32::from(controls::HEIGHT) - 10).clamp(36, 360);
+                    let height = (i32::from(end) - upper - 10).clamp(36, 360);
                     let available = if playing {
                         (bottom - upper).clamp(height.min(220), height)
                     } else {
@@ -1078,8 +1101,24 @@ impl Dock {
                 if bottom >= upper && base <= i32::from(end) {
                     let x = if mine { w - 22 - aw } else { 22 };
                     let r = R::new(x, bottom as u16, aw, ah);
-                    p.fill(r, "#2c3034", 14);
-                    p.centred(r, item.label, DIM, 12, false);
+                    if video.is_some() {
+                        p.fill(r, PANEL, 12);
+                        if ah >= 96 {
+                            let cy = r.y + ah / 2;
+                            p.fill(R::new(r.x + aw / 2 - 17, cy - 30, 34, 34), SEL, 17);
+                            controls::icon(p, r.x + aw / 2 - 6, cy - 19, "Play", LILAC);
+                            p.centred(
+                                R::new(r.x + 8, cy + 8, aw - 16, 18),
+                                item.label,
+                                DIM,
+                                12,
+                                false,
+                            );
+                        }
+                    } else {
+                        p.fill(r, "#2c3034", 14);
+                        p.centred(r, item.label, DIM, 12, false);
+                    }
                     let playing = video.is_some_and(|(url, _)| {
                         self.video.controls(
                             p,
@@ -1109,7 +1148,7 @@ impl Dock {
                         self.hits.push((r, Target::File(m.id, url.into(), kind)));
                     }
                 }
-                bottom -= 4;
+                bottom -= if video.is_some() { 8 } else { 4 };
             }
             if !m.content.is_empty() || m.attachments.is_empty() {
                 let cached = self

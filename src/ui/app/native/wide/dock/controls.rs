@@ -1,42 +1,36 @@
 //! Video transport. The full button rectangles are also the pointer targets.
 use super::*;
 
-pub(super) const HEIGHT: u16 = 40;
-const GAP: u16 = 4;
+const HEIGHT: u16 = 36;
+const WIDTH: u16 = 168;
+const INSET: u16 = 6;
 
-pub(super) fn buttons(card: R) -> [R; 2] {
-    let y = card.y + card.height + GAP;
-    let width = (card.width - GAP) / 2;
+/// Center the transport over the lower edge, even when the video grows.
+pub(super) fn bar(card: R) -> R {
+    let w = WIDTH.min(card.width - 2 * INSET);
+    let bottom = card.y + card.height;
+    R::new(
+        card.x + (card.width - w) / 2,
+        bottom - HEIGHT - INSET.min((card.height - HEIGHT) / 2),
+        w,
+        HEIGHT,
+    )
+}
+
+pub(super) fn buttons(bar: R) -> [R; 2] {
+    let w = bar.width / 2;
     [
-        R::new(card.x, y, width, HEIGHT - GAP),
-        R::new(
-            card.x + width + GAP,
-            y,
-            card.width - width - GAP,
-            HEIGHT - GAP,
-        ),
+        R::new(bar.x, bar.y, w, bar.height),
+        R::new(bar.x + w, bar.y, bar.width - w, bar.height),
     ]
 }
 
-pub(super) fn draw(
-    p: &mut Pen,
-    r: R,
-    label: &str,
-    primary: bool,
-    pointer: Option<(u16, u16)>,
-    pressed: bool,
-) {
-    let hover = pointer.is_some_and(|(x, y)| r.contains(x.saturating_sub(8), y.saturating_sub(8)));
-    let (bg, edge, ink) = match (primary, hover, pressed) {
-        (true, true, true) => ("#a889e2", "#e1ceff", BG),
-        (true, true, _) => ("#ddcaff", "#f0e6ff", BG),
-        (true, _, _) => (LILAC, "#decbff", BG),
-        (false, true, true) => ("#463b5b", LILAC, "#f5eeff"),
-        (false, true, _) => ("#352e45", LILAC, "#f0e7ff"),
-        _ => ("#25232f", "#514761", "#dfd1fa"),
-    };
-    p.fill(r, bg, 0);
-    p.ring(r, edge, 0);
+pub(super) fn draw(p: &mut Pen, r: R, label: &str, hover: bool, pressed: bool) {
+    let ink = if hover { LILAC } else { INK };
+    if hover {
+        p.fill(r, if pressed { "#423653" } else { "#302b3c" }, 0);
+        p.fill(R::new(r.x, r.y + r.height - 2, r.width, 2), LILAC, 0);
+    }
     let size = if r.width < 88 { 12 } else { 13 };
     let width = width_of(label, size, true);
     let offset = u16::from(hover && pressed);
@@ -57,7 +51,7 @@ pub(super) fn draw(
 }
 
 // Pixel-aligned symbols stay legible without a particular icon font.
-fn icon(p: &mut Pen, x: u16, y: u16, label: &str, ink: &str) {
+pub(super) fn icon(p: &mut Pen, x: u16, y: u16, label: &str, ink: &str) {
     let mut line = |dx, dy, w, h| p.fill(R::new(x + dx, y + dy, w, h), ink, 0);
     match label {
         "Larger" => {
@@ -101,15 +95,17 @@ fn icon(p: &mut Pen, x: u16, y: u16, label: &str, ink: &str) {
 mod tests {
     use super::*;
     #[test]
-    fn targets_stay_inside_the_card_at_every_width() {
+    fn transport_never_extends_the_card_or_overlaps_targets() {
         for width in 160..=432 {
-            let r = R::new(22, 100, width, 180);
-            let [a, b] = buttons(r);
-            assert_eq!(a.x, r.x);
-            assert_eq!(b.x + b.width, r.x + width);
-            assert_eq!(a.y + a.height, r.y + r.height + HEIGHT);
-            assert_eq!(a.x + a.width + GAP, b.x);
-            assert!(a.width >= 78 && b.width >= 78 && a.height == 36 && b.height == 36);
+            for height in [36, 37, 48, 160, 220, 360] {
+                let r = R::new(22, 100, width, height);
+                let bar = bar(r);
+                let [a, b] = buttons(bar);
+                assert!(a.x >= r.x && b.x + b.width <= r.x + width);
+                assert!(a.y >= r.y && a.y + a.height <= r.y + height);
+                assert_eq!(a.x + a.width, b.x);
+                assert!(a.width >= 74 && b.width >= 74 && a.height == 36 && b.height == 36);
+            }
         }
     }
 }

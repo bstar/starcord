@@ -217,6 +217,7 @@ pub(super) struct Video {
     player: Option<Player>,
     slot: Option<R>,
     pub(super) pointer: Option<(u16, u16)>,
+    pub(super) overlay: Option<(R, Surface)>,
     last_click: Option<Instant>,
 }
 impl Video {
@@ -283,6 +284,7 @@ impl Video {
     }
     pub(super) fn tick(&mut self) {
         self.slot = None;
+        self.overlay = None;
         if let Some(p) = &mut self.player {
             match p.poll() {
                 Ok(true) => {}
@@ -325,29 +327,56 @@ impl Video {
             (_, Some(v)) if !v.ready => "Loading",
             _ => "Pause",
         };
-        let [a, b] = controls::buttons(r);
         let failed = active && self.player.is_none();
         let right = if failed { "Browser" } else { "Larger" };
-        for (rect, text, large) in [(a, label, false), (b, right, true)] {
-            let target = if failed && large {
-                Target::File(id, url.into(), ExternalKind::Link)
-            } else {
-                Target::Video(id, url.into(), large)
-            };
-            controls::draw(
-                p,
-                rect,
-                text,
-                !large,
-                self.pointer,
-                pressed == Some(&target),
-            );
-            hits.push((rect, target));
-        }
-        hits.push((r, Target::Video(id, url.into(), false)));
+        let bar = controls::bar(r);
+        let [a, b] = controls::buttons(bar);
+        let at = self
+            .pointer
+            .map(|(x, y)| (x.saturating_sub(8), y.saturating_sub(8)));
+        let hovered = at.is_some_and(|(x, y)| r.contains(x, y));
+        // The entire card plays. Only a visible secondary action can
+        // override it, so a first tap cannot open a hidden pop-out.
+        let play = Target::Video(id, url.into(), false);
+        let expand = if failed {
+            Target::File(id, url.into(), ExternalKind::Link)
+        } else {
+            Target::Video(id, url.into(), true)
+        };
         if failed {
-            p.fill(r, PANEL, 14);
-            p.centred(r, "Video unavailable", DIM, 12, false);
+            p.fill(r, PANEL, 12);
+            if r.height > 80 {
+                p.centred(
+                    R::new(r.x, r.y, r.width, bar.y - r.y),
+                    "Video unavailable",
+                    DIM,
+                    12,
+                    false,
+                );
+            }
+        }
+        hits.push((r, play.clone()));
+        if hovered || failed {
+            let mut layer = (!failed).then(|| Pen::new(bar.width, bar.height, "#191a20"));
+            let (canvas, x, y) = match layer.as_mut() {
+                Some(layer) => (layer, 0, 0),
+                None => (p, bar.x, bar.y),
+            };
+            for (rect, text, target) in [(a, label, &play), (b, right, &expand)] {
+                let hot = at.is_some_and(|(x, y)| rect.contains(x, y));
+                controls::draw(
+                    canvas,
+                    R::new(x + rect.x - bar.x, y, rect.width, rect.height),
+                    text,
+                    hot,
+                    pressed == Some(target),
+                );
+            }
+            canvas.fill(R::new(x + a.width, y + 9, 1, 18), "#4a4556", 0);
+            if let Some(layer) = layer {
+                self.overlay = Some((R::new(bar.x + 8, bar.y + 8, bar.width, bar.height), layer.s));
+            }
+            hits.push((b, expand));
         }
         failed || (active && self.image().is_some())
     }
@@ -356,6 +385,35 @@ impl Video {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_hovered_preview_exposes_a_window_action() {
+        let mut video = Video::default();
+        let mut pen = Pen::new(320, 640, BG);
+        let mut hits = Vec::new();
+        let card = R::new(22, 100, 220, 220);
+        let id = MessageId(42);
+        for hovered in [false, true, false] {
+            hits.clear();
+            video.tick();
+            video.pointer = hovered.then_some((190, 300));
+            video.controls(
+                &mut pen,
+                &mut hits,
+                id,
+                "https://example.invalid/movie",
+                card,
+                None,
+            );
+            assert_eq!(video.overlay.is_some(), hovered);
+            let action = hits
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(182, 292))
+                .unwrap();
+            assert!(matches!(action.1, Target::Video(_,_,large) if large==hovered));
+        }
+    }
 
     #[test]
     fn only_https_tiktok_hosts_use_the_site_extractor() {
