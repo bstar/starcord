@@ -149,6 +149,8 @@ pub enum Outcome {
 
 pub struct LoginScreen {
     pub stage: Stage,
+    // The three action rows from the last painted menu.
+    actions: std::cell::Cell<Option<Rect>>,
     /// What the core last said, kept under the panel so that a failure is
     /// visible while the next attempt is typed.
     pub message: Option<String>,
@@ -169,6 +171,7 @@ impl LoginScreen {
     pub fn new() -> Self {
         Self {
             stage: Stage::Choosing,
+            actions: std::cell::Cell::new(None),
             message: None,
             notice: None,
         }
@@ -371,9 +374,24 @@ impl LoginScreen {
         }
     }
 
+    pub fn click(&self, x: u16, y: u16) -> Option<KeyEvent> {
+        let rows = self.actions.get()?;
+        if !rows.contains((x, y).into()) {
+            return None;
+        }
+        let key = match (&self.stage, y - rows.y) {
+            (Stage::Choosing | Stage::Error(_), 0) => '1',
+            (Stage::Choosing | Stage::Error(_), 1) => '2',
+            (Stage::Choosing, 3) | (Stage::Error(_), 2) => 'q',
+            _ => return None,
+        };
+        Some(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE))
+    }
+
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme, graphics: &mut Graphics) {
         let t = theme;
         buf.set_style(area, Style::default().bg(rgb(t.bg)));
+        self.actions.set(None);
         let panel = Self::rect(area, &self.stage);
         if panel.width < 24 || panel.height < 6 {
             // Nothing useful fits; say the one thing that is true.
@@ -437,6 +455,12 @@ impl LoginScreen {
             Stage::Choosing => {
                 put(buf, &mut y, "sign in", body);
                 put(buf, &mut y, "", dim);
+                self.actions.set(Some(Rect::new(
+                    inner.x,
+                    y,
+                    inner.width,
+                    inner.bottom().saturating_sub(y),
+                )));
                 put(buf, &mut y, "1   scan a code with the phone app", key);
                 put(buf, &mut y, "2   paste a token", key);
                 put(buf, &mut y, "", dim);
@@ -457,7 +481,18 @@ impl LoginScreen {
                     put(buf, &mut y, line.drawn(reason), body);
                 }
                 put(buf, &mut y, "", dim);
-                put(buf, &mut y, "r   try again", key);
+                self.actions.set(Some(Rect::new(
+                    inner.x,
+                    y,
+                    inner.width,
+                    inner.bottom().saturating_sub(y),
+                )));
+                put(
+                    buf,
+                    &mut y,
+                    "1   scan a new QR code with Discord (or press r)",
+                    key,
+                );
                 put(buf, &mut y, "2   paste a token", key);
                 put(buf, &mut y, "q   quit", dim);
             }
@@ -879,7 +914,7 @@ mod tests {
         assert!(matches!(s.stage, Stage::Error(_)));
         let drawn = screen_text(&s, 80, 24);
         assert!(drawn.contains("close 4002"), "{drawn}");
-        assert!(drawn.contains("try again"), "{drawn}");
+        assert!(drawn.contains("scan a new QR code"), "{drawn}");
 
         assert_eq!(s.handle(key('r')), Outcome::StartQr);
         assert!(matches!(s.stage, Stage::Qr(None)));

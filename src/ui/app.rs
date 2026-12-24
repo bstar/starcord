@@ -2577,7 +2577,12 @@ impl App {
     pub fn handle_mouse(&mut self, m: MouseEvent, full: Rect) {
         // The same modality, in the same order. An overlay that takes keys and
         // not clicks is a dialogue you can click through.
-        if self.login.is_some() {
+        if let Some(screen) = &self.login {
+            if m.kind == MouseEventKind::Down(MouseButton::Left) {
+                if let Some(key) = screen.click(m.column, m.row) {
+                    self.key(key);
+                }
+            }
             return;
         }
         if self.over.open() {

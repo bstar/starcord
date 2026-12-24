@@ -15,7 +15,7 @@ expression: "screen_text(&s, 100, 30)"
                       ║                                                      ║                      
                       ║ the code was not confirmed in time (close 4003)      ║                      
                       ║                                                      ║                      
-                      ║ r   try again                                        ║                      
+                      ║ 1   scan a new QR code with Discord (or press r)     ║                      
                       ║ 2   paste a token                                    ║                      
                       ║ q   quit                                             ║                      
                       ║                                                      ║                      

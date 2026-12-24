@@ -76,6 +76,23 @@ fn it_opens_on_the_login_screen() {
     assert!(frame(&mut a, 100, 30).contains("S T A R / C O R D"));
 }
 
+#[test]
+fn a_rejected_session_can_start_qr_login_by_clicking() {
+    let mut a = app();
+    a.apply(Event::Status(Arc::new(Connection::AuthFailed(
+        "the token was rejected".into(),
+    ))));
+    let drawn = frame(&mut a, 60, 12);
+    let (y, line) = drawn
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("scan a new QR code"))
+        .unwrap();
+    let x = line.split_once("scan").unwrap().0.chars().count();
+    click(&mut a, x as u16, y as u16, 60, 12);
+    assert!(frame(&mut a, 60, 12).contains("asking Discord for a code"));
+}
+
 /// The whole frame while there is no session: no panels behind it, so
 /// nothing can be clicked or typed into by accident.
 #[test]

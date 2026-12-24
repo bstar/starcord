@@ -641,6 +641,9 @@ impl Core {
     /// here; a scanned one after the same request inside the remote-auth
     /// exchange, which needs the account anyway to say who just signed in.
     async fn finish_login(&mut self, token: Token, user: User) {
+        // A fatal close leaves the old task in the gateway slot. Retire it
+        // before connect checks that slot, even if it is still winding down.
+        self.disconnect().await;
         self.http.set_token(Some(token.clone()));
 
         let stored_in = match self.store.save(&token) {
@@ -810,6 +813,44 @@ impl Core {
 mod tests {
     use super::*;
     use crate::discord::handle::{DiscordConfig, Handle};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn signing_in_after_rejection_replaces_the_gateway() {
+        let config = DiscordConfig {
+            store: crate::discord::auth::StorePreference::None,
+            discover_build: false,
+            ..Default::default()
+        };
+        let (tx, _rx) = crossbeam_channel::bounded(8);
+        let bridge = Bridge {
+            state: Arc::new(RwLock::new(State::new())),
+            events: EventSink::detached(tx),
+            status: Arc::new(ArcSwap::from_pointee(Connection::AuthFailed(
+                "rejected".into(),
+            ))),
+            notify: crate::discord::notify::Notifier::new(config.notify.clone()),
+        };
+        let paths = Paths::new(
+            "starcord-test",
+            "STARCORD_RELOGIN_DIR",
+            "STARCORD_RELOGIN_DIR",
+        );
+        let mut core = Core::new(config, paths, bridge).unwrap();
+        let (control, _receiver) = mpsc::channel(1);
+        let cancel = CancellationToken::new();
+        core.gateway = Some(GatewayTask {
+            control,
+            cancel: cancel.clone(),
+            join: tokio::spawn(async {}),
+        });
+
+        core.finish_login(Token::new("test-session-token").unwrap(), User::default())
+            .await;
+        // Abort before yielding so the new task never contacts Discord.
+        core.gateway.as_ref().unwrap().join.abort();
+        assert!(cancel.is_cancelled());
+        assert!(core.control.load().is_some());
+    }
 
     /// Starting and immediately dropping a handle has to leave nothing running.
     /// `Handle::drop` sends a Shutdown and joins; if the command loop misses it
