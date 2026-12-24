@@ -443,9 +443,8 @@ impl LoginScreen {
 
         let dim = Style::default().fg(rgb(t.dim));
         let body = Style::default().fg(rgb(t.fg));
-        let key = Style::default()
-            .fg(rgb(t.hint_key_fg))
-            .add_modifier(Modifier::BOLD);
+        // Hint keys assume a filled keycap. These rows sit directly on the panel.
+        let key = body.add_modifier(Modifier::BOLD);
 
         // The first row inside a module is its header row; the box keeps the
         // same gap under its border, so the text sits where theirs does.
@@ -813,6 +812,26 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn sign_in_actions_use_the_panel_text_colour() {
+        let t = theme("terminal");
+        let area = Rect::new(0, 0, 60, 22);
+        let mut screen = LoginScreen::new();
+        for rejected in [false, true] {
+            if rejected {
+                screen.failed("the token was rejected (close 4004)");
+            }
+            let mut buf = Buffer::empty(area);
+            screen.render(area, &mut buf, &t, &mut blocks());
+            let rows = screen.actions.get().unwrap();
+            for y in [rows.y, rows.y + 1] {
+                let cell = &buf[(rows.x, y)];
+                assert_eq!(cell.fg, rgb(t.fg));
+                assert_ne!(cell.fg, cell.bg);
+            }
+        }
     }
 
     #[test]
