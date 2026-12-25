@@ -55,6 +55,7 @@ struct ImageSlot {
 
 pub struct Native {
     dock: Option<wide::dock::Dock>,
+    panel_unread: Option<(std::path::PathBuf, Option<u32>)>,
     app: App,
     cells: bool,
     native_skins: bool,
@@ -104,6 +105,7 @@ impl Native {
         Self {
             app,
             dock: None,
+            panel_unread: None,
             cells: false,
             native_skins: true,
             style,
@@ -130,6 +132,9 @@ impl Native {
 
     pub fn with_dock(mut self, enabled: bool) -> Self {
         self.dock = enabled.then(Default::default);
+        self.panel_unread = std::env::var_os("STARWM_PANEL_DIR")
+            .filter(|_| enabled)
+            .map(|dir| (std::path::PathBuf::from(dir).join("starcord.unread"), None));
         self
     }
 
@@ -414,6 +419,15 @@ impl Controller for Native {
                 Some(dock.reading() && !self.app.over.open());
         }
         self.app.tick();
+        // The same aggregate as the dock header, including its mute policy.
+        // Publish on change even when the viewer is behind another panel.
+        if let Some((path, last)) = &mut self.panel_unread {
+            let count = self.app.view.unread;
+            if *last != Some(count) {
+                *last = Some(count);
+                let _ = starcore::fs::write_private(path, count.to_string().as_bytes());
+            }
+        }
     }
     fn frame_interval(&self) -> std::time::Duration {
         FRAME
