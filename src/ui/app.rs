@@ -1598,17 +1598,19 @@ impl App {
         if self.nav.channel.is_none() {
             return false;
         }
-        // What a terminal sends for a copied picture is one short line. A
-        // paste with a body in it is text, whatever else is on the clipboard.
-        if text.contains('\n') || text.chars().count() > 255 {
-            return false;
-        }
-
-        let files: Vec<std::path::PathBuf> = clipboard::files()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|p| p.is_file())
-            .collect();
+        let video = clipboard::video_path(text).filter(|path| path.is_file());
+        let files = if let Some(path) = video {
+            vec![path]
+        } else {
+            if text.trim_end().contains('\n') || text.chars().count() > 255 {
+                return false;
+            }
+            clipboard::files()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|p| p.is_file())
+                .collect()
+        };
         if !files.is_empty() {
             let limit = self
                 .cfg

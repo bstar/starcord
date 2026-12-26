@@ -70,6 +70,20 @@ fn frame(app: &mut App, w: u16, h: u16) -> String {
 }
 
 #[test]
+fn a_pasted_video_becomes_an_attachment_without_sending() {
+    let (mut a, _idle) = loaded();
+    a.nav.channel = Some(CHANNEL);
+    a.composer.open(CHANNEL);
+    a.focus_module(ModuleId::Compose);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("my clip.mp4");
+    std::fs::write(&file, b"clip").unwrap();
+    a.paste(&format!("{}\r\n", url::Url::from_file_path(&file).unwrap()));
+    assert_eq!(a.composer.attachments.len(), 1);
+    assert!(a.composer.text().is_empty());
+}
+
+#[test]
 fn it_opens_on_the_login_screen() {
     let mut a = app();
     assert!(a.login.is_some());

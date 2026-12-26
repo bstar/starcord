@@ -43,6 +43,32 @@ pub fn files() -> Result<Vec<std::path::PathBuf>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// File managers and terminal relays can supply only the text representation.
+/// Keep ordinary prose, web links and non-video paths as message text.
+pub fn video_path(text: &str) -> Option<std::path::PathBuf> {
+    let text = text.trim();
+    let text = ['\'', '"']
+        .into_iter()
+        .find_map(|q| text.strip_prefix(q)?.strip_suffix(q))
+        .unwrap_or(text);
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    let path = if text.starts_with("file://") {
+        let url = url::Url::parse(text).ok()?;
+        if url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        url.to_file_path().ok()?
+    } else if text.starts_with('/') || text.starts_with("~/") {
+        super::overlays::attach::expand(text)
+    } else {
+        return None;
+    };
+    let mime = mime_guess::from_path(&path).first()?;
+    (mime.type_() == "video" && path.is_absolute()).then_some(path)
+}
+
 /// A picture off the clipboard, as PNG bytes and its size in pixels.
 pub fn image() -> Result<(Vec<u8>, (u32, u32)), String> {
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
@@ -81,6 +107,38 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_paths_are_local_and_standalone() {
+        for text in [
+            "/tmp/a b.mp4",
+            "'/tmp/a b.mp4'\n",
+            "file:///tmp/a%20b.mp4\r\n",
+        ] {
+            assert_eq!(
+                video_path(text).unwrap(),
+                std::path::Path::new("/tmp/a b.mp4")
+            );
+        }
+        for text in [
+            "https://example.org/a.mov",
+            "file://example.org/a.mov",
+            "watch /tmp/a.mp4",
+            "/tmp/a.txt",
+            "/tmp/a.mp4\n/tmp/b.mov",
+        ] {
+            assert!(video_path(text).is_none());
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn pasted_video_paths_are_absolute(text in ".*") {
+            if let Some(path) = video_path(&text) {
+                proptest::prop_assert!(path.is_absolute());
+            }
+        }
+    }
 
     /// Two by two, out and back again. What this is really asserting is that
     /// what goes to Discord is a file a decoder recognises, with the pixels
