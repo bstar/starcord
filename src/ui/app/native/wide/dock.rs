@@ -1463,8 +1463,8 @@ impl Dock {
             }
         }
         let guild_width = if w >= 280 { (w - 220).min(140) } else { 0 };
-        bar(p, w, 0, 108, w - 100 - guild_width);
-        for (i, ch) in "STAR/CORD".chars().enumerate() {
+        bar(p, w, 0, 0, w);
+        for (i, ch) in "star/CORD".chars().enumerate() {
             p.text(
                 R::new(12 + (i * 19 / 2) as u16, 7, 11, 18),
                 &ch.to_string(),
