@@ -837,12 +837,9 @@ mod tests {
     #[test]
     fn the_title_is_the_name_as_it_is_written() {
         assert_eq!(TITLE, "STAR/CORD");
-        // The heading is the title, letter-spaced: one space between every
-        // character, the slash included.
-        let spaced: Vec<String> = TITLE.chars().map(String::from).collect();
-        assert_eq!(super::super::panels::HEADING, spaced.join(" "));
+        assert_eq!(super::super::panels::HEADING, "star/CORD");
         let s = LoginScreen::new();
-        assert!(screen_text(&s, 80, 24).contains("S T A R / C O R D"));
+        assert!(screen_text(&s, 80, 24).contains("star/CORD"));
     }
 
     #[test]
@@ -947,7 +944,7 @@ mod tests {
         insta::assert_snapshot!("qr-halfblocks-100x30", screen_text(&s, 100, 30));
 
         let drawn = screen_text(&s, 100, 30);
-        assert!(drawn.contains("S T A R / C O R D"));
+        assert!(drawn.contains("star/CORD"));
         assert!(drawn.contains("Scan QR Code"), "{drawn}");
         assert!(drawn.contains("waiting for scan\u{2026} 1:42"), "{drawn}");
         assert!(

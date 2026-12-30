@@ -147,12 +147,8 @@ pub fn words(module: ModuleId) -> Vec<Word> {
     }
 }
 
-/// The application's name as the top of the window says it: letter-spaced,
-/// with the slash spaced along with the rest, exactly as STAR/AMP's player
-/// says `S T A R / A M P`. Pulling the slash tight against its neighbours
-/// would make the seam read as a typo in one word rather than the join
-/// between two.
-pub const HEADING: &str = "S T A R / C O R D";
+/// Compact app wordmark.
+pub const HEADING: &str = "star/CORD";
 
 /// Everything a module needs that is not its own contents.
 pub struct Frame<'a> {

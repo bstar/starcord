@@ -2,7 +2,7 @@
 source: src/ui/frames.rs
 expression: "render(&mut app, 60, 21)"
 ---
-╔═ S T A R / C O R D ════════════════════════════ servers ═╗
+╔═ star/CORD ════════════════════════════════════ servers ═╗
 ║                                           ‹  ›  settings ║
 ║ • First Guild (2)                                        ║
 ╚══════════════════════════════════════════════════════════╝

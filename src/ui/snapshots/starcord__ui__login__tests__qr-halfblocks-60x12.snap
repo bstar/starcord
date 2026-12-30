@@ -2,7 +2,7 @@
 source: src/ui/login.rs
 expression: "screen_text(&s, 60, 12)"
 ---
-  ╔═ S T A R / C O R D ══════════════════════════════════╗  
+  ╔═ star/CORD ══════════════════════════════════════════╗  
   ║                                                      ║  
   ║ scan this with the Discord app                       ║  
   ║ open Discord on your phone → Settings → Scan QR Code ║  

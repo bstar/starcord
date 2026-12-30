@@ -2,7 +2,7 @@
 source: src/ui/frames.rs
 expression: "render(&mut app, 60, 12)"
 ---
-  ╔═ S T A R / C O R D ══════════════════════════════════╗
+  ╔═ star/CORD ══════════════════════════════════════════╗
   ║                                                      ║
   ║ sign in                                              ║
   ║                                                      ║

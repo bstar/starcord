@@ -1491,19 +1491,9 @@ impl Dock {
             }
         }
         let guild_width = if w >= 280 { (w - 220).min(140) } else { 0 };
-        bar(p, w, 0, 0, w);
-        for (i, ch) in "star/CORD".chars().enumerate() {
-            p.text(
-                R::new(12 + (i * 19 / 2) as u16, 7, 11, 18),
-                &ch.to_string(),
-                if i < 5 { INK } else { LILAC },
-                12,
-                true,
-            );
-            if let Some(Primitive::Text { mono, .. }) = p.s.nodes.last_mut() {
-                *mono = true;
-            }
-        }
+        // STAR/WM owns the app wordmark. Keep the server picker in the client.
+        p.fill(R::new(0, 0, w, 32), PANEL, 0);
+        p.text(R::new(12, 7, 100, 18), "Servers", INK, 12, true);
         if guild_width > 0 {
             right(p, w - 94, 7, &fit(guild, guild_width, 11, false).0, DIM);
         }

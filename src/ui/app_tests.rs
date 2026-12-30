@@ -87,7 +87,7 @@ fn a_pasted_video_becomes_an_attachment_without_sending() {
 fn it_opens_on_the_login_screen() {
     let mut a = app();
     assert!(a.login.is_some());
-    assert!(frame(&mut a, 100, 30).contains("S T A R / C O R D"));
+    assert!(frame(&mut a, 100, 30).contains("star/CORD"));
 }
 
 #[test]
