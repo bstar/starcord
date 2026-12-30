@@ -21,7 +21,8 @@ Hover over a video for two playback options.
 **Play** starts or resumes inline playback. **Larger** plays the same clip
 in one mpv window. Click the video itself to pause or resume. Scrolling
 the inline card out of view or switching conversations stops playback.
-Install `mpv` on PATH for dock playback and `yt-dlp` for social videos.
+The Nix package and development shell include `mpv` for playback and
+`yt-dlp` for social videos. For other installs, put both tools on PATH.
 Playback starts only on request.
 
 [Status](docs/status.md) says how much of that is built today, area by area.

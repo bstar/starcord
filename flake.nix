@@ -103,7 +103,17 @@
         # asserts the copies that cannot be derived (Cargo.lock).
         cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
 
-        # There are no buildInputs and no nativeBuildInputs, which is worth
+        playbackTools = p: [
+          # Playtronics exports system FFmpeg libraries that can be incompatible
+          # with mpv's libc. Isolate the player without changing STAR/PORT's environment.
+          (p.writeShellScriptBin "mpv" ''
+            unset LD_LIBRARY_PATH
+            exec ${p.lib.getExe p.mpv} "$@"
+          '')
+          p.yt-dlp
+        ];
+
+        # There are no native libraries to link, which is worth
         # saying out loud because the obvious guesses are all wrong here:
         # TLS is rustls, so there is no openssl; the keyring reaches
         # secret-service through zbus and the Apple Keychain through the SDK,
@@ -135,6 +145,12 @@
             # nobody bumped is a worse failure than a build that needs the
             # network it was already going to use.
             cargoLock.allowBuiltinFetchGit = true;
+
+            nativeBuildInputs = [ pkgsFor.makeWrapper ];
+            postFixup = ''
+              wrapProgram "$out/bin/starcord" \
+                --prefix PATH : "${pkgsFor.lib.makeBinPath (playbackTools pkgsFor)}"
+            '';
 
             # freedesktop assets, which mean nothing on macOS.
             postInstall = pkgsFor.lib.optionalString pkgsFor.stdenv.hostPlatform.isLinux ''
@@ -181,7 +197,7 @@
         };
 
         devShells.default = pkgs.mkShell {
-          packages = (with pkgs; [
+          packages = playbackTools pkgs ++ (with pkgs; [
             rustc
             cargo
             rustfmt
