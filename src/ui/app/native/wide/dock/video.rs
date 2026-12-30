@@ -336,11 +336,15 @@ impl Video {
         let play = Target::Video(id, url.into(), Action::Play);
         let expand = Target::Video(id, url.into(), Action::Window);
         if failed {
-            p.fill(r, PANEL, 12);
-            if r.height > 80 {
+            p.fill(preview, PANEL, 12);
+            if preview.height > 80 {
                 p.centred(
-                    R::new(r.x, r.y, r.width, bar.y - r.y),
-                    "Video unavailable",
+                    R::new(preview.x, preview.y, preview.width, bar.y - preview.y),
+                    if preview.width < 120 {
+                        "Unavailable"
+                    } else {
+                        "Video unavailable"
+                    },
                     DIM,
                     12,
                     false,

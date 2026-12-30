@@ -53,7 +53,7 @@ impl MenuAction {
     fn label(&self) -> &str {
         match self {
             Self::Copy => "Copy",
-            Self::Link(_) => "Copy Link",
+            Self::Link(_) => "Copy Media URL",
             Self::Message => "Copy Message",
             Self::More => "More…",
         }

@@ -43,6 +43,7 @@ enum Target {
     Down,
     Message(MessageId),
     Video(MessageId, String, video::Action),
+    MediaTitle(MessageId, String),
     File(MessageId, String, ExternalKind),
     Drop(usize),
 }
@@ -165,6 +166,7 @@ impl Dock {
                 app.focus_module(ModuleId::Conversation);
                 app.chat.select(id);
             }
+            MediaTitle(_, url) => self.selection.clipboard = Some(url),
             Video(id, url, action) => self.video.click(app, id, url, action),
             File(id, url, kind) => app.attachment_clicked(id, url, kind, true),
             Drop(i) => app.composer.drop_attachment(i),
@@ -383,10 +385,25 @@ impl Native {
                         }
                         return true;
                     }
-                    if let Some((_, t)) =
-                        d.hits.iter().rev().find(|(r, _)| r.contains(x, y)).cloned()
+                    if let Some((_, t)) = d
+                        .hits
+                        .iter()
+                        .rev()
+                        .find(|(r, target)| {
+                            // The metadata header opens the menu on tap. Keep primary
+                            // clicks on the title itself routed to the underlying player.
+                            r.contains(x, y)
+                                && (!matches!(target, Target::MediaTitle(..))
+                                    || *button == 1
+                                    || y < r.y + 24)
+                        })
+                        .cloned()
                     {
-                        if *button == 0 {
+                        if let Target::MediaTitle(id, url) = t {
+                            if matches!(*button, 0 | 1) {
+                                d.selection.context(Source::Bubble(id), Some(url), x, y, v);
+                            }
+                        } else if *button == 0 {
                             match t {
                                 Target::Compose => d.selection.begin(Source::Draft, x, y, app),
                                 Target::Message(id) => {
@@ -1170,6 +1187,11 @@ impl Dock {
                             .push((r, Target::File(m.id, post.url.into(), ExternalKind::Link)));
                         false
                     };
+                    if !playing {
+                        let title = timeline::title_region(r, art);
+                        self.hits
+                            .push((title, Target::MediaTitle(m.id, post.url.into())));
+                    }
                     if !covered {
                         if let Some(key) = post.key {
                             app.chat

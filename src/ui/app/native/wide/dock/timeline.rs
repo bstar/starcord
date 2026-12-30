@@ -248,6 +248,15 @@ pub(super) fn aggregate<'a>(
         .collect()
 }
 
+pub(super) fn title_region(row: R, art: R) -> R {
+    R::new(
+        art.x + art.width + 12,
+        row.y,
+        row.width - art.width - 12,
+        row.height,
+    )
+}
+
 pub(super) fn metadata(p: &mut Pen, r: R, post: &Post<'_>, time: &str) -> R {
     let art_w = (r.width * 2 / 5).clamp(72, 176);
     let art = R::new(r.x, r.y, art_w, r.height);
@@ -262,9 +271,17 @@ pub(super) fn metadata(p: &mut Pen, r: R, post: &Post<'_>, time: &str) -> R {
         if post.playable { "Play" } else { "Larger" },
         LILAC,
     );
-    let x = r.x + art.width + 12;
-    let width = r.width - art.width - 12;
-    p.text(R::new(x, r.y + 2, width, 17), time, LILAC, 12, true);
+    let title_area = title_region(r, art);
+    let x = title_area.x;
+    let width = title_area.width;
+    let clock = p.text(
+        R::new(x, r.y + 2, width.saturating_sub(26), 17),
+        time,
+        LILAC,
+        12,
+        true,
+    );
+    p.centred(R::new(x + clock + 2, r.y, 24, 20), "⋯", LILAC, 15, true);
     let title = post
         .title
         .split_whitespace()
@@ -319,6 +336,20 @@ mod tests {
     fn message(content: &str) -> Message {
         serde_json::from_value(json!({"id":"500000000000000092","channel_id":"400000000000000001","author":{"id":"100000000000000002","username":"Alex"},"content":content})).unwrap()
     }
+    #[test]
+    fn title_menu_covers_wrapped_lines_but_not_the_poster() {
+        for width in [142, 242, 432] {
+            let row = R::new(40, 100, width, 140);
+            let poster = R::new(row.x, row.y, (width * 2 / 5).clamp(72, 176), row.height);
+            let title = title_region(row, poster);
+            assert!(!title.contains(poster.x + poster.width - 1, row.y + 35));
+            for dy in [10, 25, 43, 61] {
+                assert!(title.contains(poster.x + poster.width + 12, row.y + dy));
+                assert!(title.contains(row.x + width - 1, row.y + dy));
+            }
+        }
+    }
+
     const T: &str = "https://www.tiktok.com/t/fixture/";
     const X: &str = "https://x.com/fiction/status/42";
     const Y: &str = "https://youtu.be/fixture";

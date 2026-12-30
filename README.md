@@ -14,8 +14,9 @@ focus. `F9` switches to cells; `starcord --cells` opens the direct terminal UI.
 
 In `starcord --dock`, consecutive TikTok, Twitter/X and YouTube shares from
 one sender appear on a timeline. A written message, reply, change of sender
-or new local day starts a new group. Right-click a post and choose **Copy Link**
-to copy that post’s URL, even when playback fails. **Copy Message** copies
+or new local day starts a new group. Right-click the video title or click **⋯** beside
+the timestamp and choose **Copy Media URL** to copy that post’s URL, even
+when playback fails. **Copy Message** copies
 the original message, including all its links.
 
 Hover over a video for two playback options.
