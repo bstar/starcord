@@ -400,13 +400,19 @@ impl Native {
                                 d.activate(app, t)
                             }
                         } else if *button == 1 && t == Target::Compose {
-                            d.selection.context(Source::Draft, x, y, v);
+                            d.selection.context(Source::Draft, None, x, y, v);
                         } else if let (
                             1,
                             Target::Message(id) | Target::Video(id, ..) | Target::File(id, ..),
                         ) = (*button, &t)
                         {
-                            d.selection.context(Source::Bubble(*id), x, y, v);
+                            let link = match &t {
+                                Target::Video(_, url, _) | Target::File(_, url, _) => {
+                                    Some(url.clone())
+                                }
+                                _ => None,
+                            };
+                            d.selection.context(Source::Bubble(*id), link, x, y, v);
                         } else if let (1, Target::Channel(id)) = (*button, &t) {
                             if app
                                 .core

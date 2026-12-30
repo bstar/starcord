@@ -26,6 +26,40 @@ struct Line {
     text: String,
     bold: bool,
 }
+#[derive(Debug, PartialEq)]
+enum MenuAction {
+    Copy,
+    Link(String),
+    Message,
+    More,
+}
+
+impl MenuAction {
+    fn rows(source: Source, selected: bool, link: Option<String>) -> Vec<Self> {
+        if source == Source::Draft {
+            return vec![Self::Copy];
+        }
+        let mut rows = Vec::new();
+        if selected {
+            rows.push(Self::Copy);
+        }
+        if let Some(url) = link {
+            rows.push(Self::Link(url));
+        }
+        rows.extend([Self::Message, Self::More]);
+        rows
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            Self::Copy => "Copy",
+            Self::Link(_) => "Copy Link",
+            Self::Message => "Copy Message",
+            Self::More => "More…",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Selection {
     lines: Vec<Line>,
@@ -33,7 +67,7 @@ pub(super) struct Selection {
     drag: Option<(u16, u16)>,
     moved: bool,
     pub(super) link: Option<(MessageId, String)>,
-    popup: Option<(R, Source)>,
+    popup: Option<(R, Source, Vec<MenuAction>)>,
     pub(super) clipboard: Option<String>,
 }
 impl Selection {
@@ -161,14 +195,16 @@ impl Selection {
             }
         }
     }
-    pub(super) fn context(&mut self, source: Source, x: u16, y: u16, v: Viewport) {
-        let height = if source == Source::Draft {
-            30
-        } else if self.range(source).is_some() {
-            90
-        } else {
-            60
-        };
+    pub(super) fn context(
+        &mut self,
+        source: Source,
+        link: Option<String>,
+        x: u16,
+        y: u16,
+        v: Viewport,
+    ) {
+        let rows = MenuAction::rows(source, self.range(source).is_some(), link);
+        let height = rows.len() as u16 * 30;
         self.popup = Some((
             R::new(
                 x.clamp(8, v.width as u16 - 160),
@@ -177,10 +213,11 @@ impl Selection {
                 height,
             ),
             source,
+            rows,
         ));
     }
     pub(super) fn paint(&self, p: &mut Pen, places: &mut Vec<Placement>) {
-        let Some((r, source)) = self.popup else {
+        let Some((r, _, rows)) = &self.popup else {
             return;
         };
         places.retain(|place| {
@@ -191,17 +228,10 @@ impl Selection {
         let local = R::new(r.x - 8, r.y - 8, r.width, r.height);
         p.fill(local, PANEL, 0);
         p.ring(local, LINE, 0);
-        let labels: &[&str] = if source == Source::Draft {
-            &["Copy"]
-        } else if r.height == 90 {
-            &["Copy", "Copy Message", "More…"]
-        } else {
-            &["Copy Message", "More…"]
-        };
-        for (i, label) in labels.iter().enumerate() {
+        for (i, action) in rows.iter().enumerate() {
             p.text(
                 R::new(local.x + 12, local.y + 30 * i as u16 + 5, 128, 20),
-                label,
+                action.label(),
                 INK,
                 13,
                 false,
@@ -247,20 +277,22 @@ impl Dock {
         self.selection.clipboard = value.filter(|v| !v.is_empty()).map(str::to_string);
     }
     pub(super) fn popup_click(&mut self, app: &mut App, x: u16, y: u16, button: u8) -> bool {
-        let Some((r, src)) = self.selection.popup.take() else {
+        let Some((r, src, rows)) = self.selection.popup.take() else {
             return false;
         };
         if button == 0 && r.contains(x, y) {
             let row = (y - r.y) / 30;
-            if src == Source::Draft || r.height == 90 && row == 0 {
-                self.copy_text(app, src, false);
-            } else if row + 1 == r.height / 30 {
-                if let Source::Bubble(id) = src {
-                    self.activate(app, Target::Message(id));
-                    app.open_menu(u16::MAX, u16::MAX);
+            match rows.into_iter().nth(usize::from(row)) {
+                Some(MenuAction::Copy) => self.copy_text(app, src, false),
+                Some(MenuAction::Link(url)) => self.selection.clipboard = Some(url),
+                Some(MenuAction::Message) => self.copy_text(app, src, true),
+                Some(MenuAction::More) => {
+                    if let Source::Bubble(id) = src {
+                        self.activate(app, Target::Message(id));
+                        app.open_menu(u16::MAX, u16::MAX);
+                    }
                 }
-            } else {
-                self.copy_text(app, src, true);
+                None => {}
             }
         }
         true
@@ -344,6 +376,23 @@ impl Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn link_menu_preserves_the_clicked_url_and_selection_actions() {
+        use MenuAction::*;
+        let src = Source::Bubble(serde_json::from_str(r#""42""#).unwrap());
+        let url = "https://vm.tiktok.com/second/?a=1&b=2";
+        assert_eq!(
+            MenuAction::rows(src, false, Some(url.into())),
+            [Link(url.into()), Message, More]
+        );
+        assert_eq!(
+            MenuAction::rows(src, true, Some(url.into())),
+            [Copy, Link(url.into()), Message, More]
+        );
+        assert_eq!(MenuAction::rows(src, false, None), [Message, More]);
+        assert_eq!(MenuAction::rows(Source::Draft, true, None), [Copy]);
+    }
+
     #[test]
     fn visual_wraps_do_not_change_the_selected_bytes() {
         let text = "Café 🌙 — tomorrow at noon?\nhttps://example.invalid/notes";
